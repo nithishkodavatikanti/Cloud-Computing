@@ -76,6 +76,10 @@ module "compute" {
   db_host            = module.database.db_address
   db_secret_arn      = module.database.db_secret_arn
   redis_host         = module.cache.redis_configuration_endpoint
+  cognito_region        = var.region
+  cognito_user_pool_id  = module.auth.user_pool_id
+  cognito_app_client_id = module.auth.user_pool_client_id
+  frontend_origins       = "https://${module.frontend.cloudfront_domain_name}"
   certificate_arn    = null
   tags               = local.common_tags
 }

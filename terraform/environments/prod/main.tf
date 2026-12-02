@@ -57,6 +57,14 @@ module "cache" {
   tags               = local.common_tags
 }
 
+module "auth" {
+  source       = "../../modules/auth"
+  project_name = "ccws26"
+  environment  = "prod"
+  aws_region   = var.region
+  tags         = local.common_tags
+}
+
 module "compute" {
   source                     = "../../modules/compute"
   name_prefix                = local.name_prefix
@@ -78,6 +86,9 @@ module "compute" {
   db_host                    = module.database.db_address
   db_secret_arn              = module.database.db_secret_arn
   redis_host                 = module.cache.redis_configuration_endpoint
+  cognito_region             = var.region
+  cognito_user_pool_id       = module.auth.user_pool_id
+  cognito_app_client_id      = module.auth.user_pool_client_id
   certificate_arn            = var.certificate_arn
   tags                       = local.common_tags
 }

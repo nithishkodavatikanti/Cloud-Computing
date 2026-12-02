@@ -68,3 +68,25 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+
+variable "cognito_region" {
+  description = "AWS region containing the Cognito User Pool."
+  type        = string
+}
+
+variable "cognito_user_pool_id" {
+  description = "Cognito User Pool ID used by the application for JWT verification."
+  type        = string
+}
+
+variable "cognito_app_client_id" {
+  description = "Public Cognito App Client ID used by the React application."
+  type        = string
+}
+
+variable "frontend_origins" {
+  description = "Comma-separated browser origins permitted to call the API."
+  type        = string
+  default     = "http://localhost:5173"
+}

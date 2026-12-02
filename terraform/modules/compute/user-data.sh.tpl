@@ -21,6 +21,10 @@ WORKERS=${workers}
 DB_HOST=${db_host}
 DB_SECRET_ARN=${db_secret_arn}
 REDIS_HOST=${redis_host}
+COGNITO_REGION=${cognito_region}
+COGNITO_USER_POOL_ID=${cognito_user_pool_id}
+COGNITO_APP_CLIENT_ID=${cognito_app_client_id}
+FRONTEND_ORIGINS=${frontend_origins}
 
 aws ecr get-login-password --region "$(curl -s http://169.254.169.254/latest/dynamic/instance-identity/document | grep region | cut -d'"' -f4)" | docker login --username AWS --password-stdin "$(echo "$ECR_IMAGE" | cut -d'.' -f1)"
 
@@ -35,6 +39,10 @@ docker run -d \
   -e DB_SECRET_ARN=$DB_SECRET_ARN \
   -e REDIS_URL="redis://$REDIS_HOST:6379/0" \
   -e DATABASE_HOST=$DB_HOST \
+  -e COGNITO_AWS_REGION=$COGNITO_REGION \
+  -e COGNITO_USER_POOL_ID=$COGNITO_USER_POOL_ID \
+  -e COGNITO_APP_CLIENT_ID=$COGNITO_APP_CLIENT_ID \
+  -e FRONTEND_ORIGINS=$FRONTEND_ORIGINS \
   --log-driver=awslogs \
   --log-opt awslogs-group=/aws/ec2/sre-platform-$ENVIRONMENT \
   --log-opt awslogs-stream-prefix=app \

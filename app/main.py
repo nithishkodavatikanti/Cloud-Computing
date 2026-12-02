@@ -25,10 +25,13 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import cache, database, metrics
+from .auth import require_admin
+from .auth_routes import router as auth_router
 from .config import settings
 from .logging_config import configure_logging
 from .schemas import HealthStatus, Product, ProductList, ReadinessStatus
@@ -92,6 +95,18 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url=None,
 )
+
+
+# React development/production origins allowed to call this API.
+_allowed_origins = [origin.strip() for origin in settings.frontend_origins.split(",") if origin.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+)
+app.include_router(auth_router)
 
 
 # --- Middleware -------------------------------------------------------------
@@ -258,7 +273,7 @@ def get_product(product_id: int):
 
 
 @app.post("/admin/seed", tags=["admin"])
-def reseed():
+def reseed(_user: dict = Depends(require_admin)):
     """Re-seed demo products. Intended for local/dev environments only."""
     with database.session_scope() as session:
         session.query(database.Product).delete()

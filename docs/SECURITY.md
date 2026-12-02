@@ -10,6 +10,16 @@
 - **Supply chain**: dependency, container, Terraform and secret scanning in CI.
 - **Data at rest / in transit**: S3/RDS/ElastiCache encrypted; Redis TLS; ALB TLS.
 
+## Cognito application authentication
+
+- The Cognito User Pool has two lowercase groups: `admin` and `customer`.
+- React authenticates with the public Cognito App Client (no client secret) and sends the Cognito **access token** to FastAPI as `Authorization: Bearer <token>`.
+- FastAPI validates the RS256 signature using the User Pool JWKS, plus issuer, expiry, `token_use=access`, and the configured App Client ID.
+- `GET /auth/me` returns the authenticated user's Cognito group and application role.
+- Admin-only operations use the `require_admin` dependency. A signed-in customer receives HTTP 403 for admin operations; a missing/invalid token receives HTTP 401.
+- The API does not accept a role selected by the browser. Group membership must be assigned by an authorized Cognito administrator.
+- Configure `COGNITO_AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `FRONTEND_ORIGINS` at runtime.
+
 ## Credentials
 
 - No real credentials are committed. `.env.example` contains only fake values.

@@ -32,7 +32,29 @@ engine = create_engine(
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
+_INIT_LOCK_ID = 727274  # arbitrary app-wide Postgres advisory lock id
+
+
 def init_db() -> None:
+    """Create tables and seed demo products, safely with several workers.
+
+    Every uvicorn worker calls this at startup. On a fresh database they would
+    all run CREATE TABLE at once and one would crash. A Postgres advisory lock
+    makes the workers take turns; later workers find the work already done.
+    """
+    if engine.dialect.name != "postgresql":
+        _init_db_unlocked()
+        return
+    with engine.connect() as lock_conn:
+        lock_conn.execute(text("SELECT pg_advisory_lock(:id)"), {"id": _INIT_LOCK_ID})
+        try:
+            _init_db_unlocked()
+        finally:
+            lock_conn.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": _INIT_LOCK_ID})
+            lock_conn.commit()
+
+
+def _init_db_unlocked() -> None:
     """Create tables and seed demo products if empty (local/dev only)."""
     Base.metadata.create_all(bind=engine)
     with session_scope() as session:

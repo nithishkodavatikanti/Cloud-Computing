@@ -137,6 +137,10 @@ locals {
     redis_host    = var.redis_host
     environment   = var.environment
     workers       = var.workers
+    cognito_region        = var.cognito_region
+    cognito_user_pool_id  = var.cognito_user_pool_id
+    cognito_app_client_id = var.cognito_app_client_id
+    frontend_origins       = var.frontend_origins
   })
 }
 

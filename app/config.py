@@ -47,6 +47,14 @@ class Settings:
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
     request_id_header: str = field(default_factory=lambda: _env("REQUEST_ID_HEADER", "X-Request-ID"))
 
+    # AWS Cognito authentication (access-token verification)
+    cognito_region: str = field(default_factory=lambda: _env("COGNITO_AWS_REGION", ""))
+    cognito_user_pool_id: str = field(default_factory=lambda: _env("COGNITO_USER_POOL_ID", ""))
+    cognito_app_client_id: str = field(default_factory=lambda: _env("COGNITO_APP_CLIENT_ID", ""))
+    frontend_origins: str = field(
+        default_factory=lambda: _env("FRONTEND_ORIGINS", "http://localhost:5173")
+    )
+
     # Database
     database_url: str = field(
         default_factory=lambda: _env("DATABASE_URL", "postgresql+psycopg://shop:shop@postgres:5432/shop")
