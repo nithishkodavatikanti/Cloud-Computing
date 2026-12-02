@@ -58,30 +58,30 @@ module "cache" {
 }
 
 module "compute" {
-  source             = "../../modules/compute"
-  name_prefix        = local.name_prefix
-  environment        = "dev"
-  vpc_id             = module.networking.vpc_id
-  public_subnet_ids  = module.networking.public_subnet_ids
-  private_subnet_ids = module.networking.private_subnet_ids
-  alb_sg_id          = module.security.alb_sg_id
-  app_sg_id          = module.security.app_sg_id
-  ami_id             = var.ami_id
-  instance_type      = "t3.small"
-  min_size           = 2
-  desired_size       = 2
-  max_size           = 4
-  cpu_target         = 65
-  ecr_image          = var.ecr_image
-  db_host            = module.database.db_address
-  db_secret_arn      = module.database.db_secret_arn
-  redis_host         = module.cache.redis_configuration_endpoint
+  source                = "../../modules/compute"
+  name_prefix           = local.name_prefix
+  environment           = "dev"
+  vpc_id                = module.networking.vpc_id
+  public_subnet_ids     = module.networking.public_subnet_ids
+  private_subnet_ids    = module.networking.private_subnet_ids
+  alb_sg_id             = module.security.alb_sg_id
+  app_sg_id             = module.security.app_sg_id
+  ami_id                = var.ami_id
+  instance_type         = "t3.small"
+  min_size              = 2
+  desired_size          = 2
+  max_size              = 4
+  cpu_target            = 65
+  ecr_image             = var.ecr_image
+  db_host               = module.database.db_address
+  db_secret_arn         = module.database.db_secret_arn
+  redis_host            = module.cache.redis_configuration_endpoint
   cognito_region        = var.region
   cognito_user_pool_id  = module.auth.user_pool_id
   cognito_app_client_id = module.auth.user_pool_client_id
-  frontend_origins       = "https://${module.frontend.cloudfront_domain_name}"
-  certificate_arn    = null
-  tags               = local.common_tags
+  frontend_origins      = "https://${module.frontend.cloudfront_domain_name}"
+  certificate_arn       = null
+  tags                  = local.common_tags
 }
 
 module "monitoring" {

@@ -130,17 +130,17 @@ resource "aws_iam_role_policy_attachment" "cw_agent" {
 # ---------------------------------------------------------------------------
 locals {
   user_data = templatefile("${path.module}/user-data.sh.tpl", {
-    app_port      = var.app_port
-    ecr_image     = var.ecr_image
-    db_host       = var.db_host
-    db_secret_arn = var.db_secret_arn
-    redis_host    = var.redis_host
-    environment   = var.environment
-    workers       = var.workers
+    app_port              = var.app_port
+    ecr_image             = var.ecr_image
+    db_host               = var.db_host
+    db_secret_arn         = var.db_secret_arn
+    redis_host            = var.redis_host
+    environment           = var.environment
+    workers               = var.workers
     cognito_region        = var.cognito_region
     cognito_user_pool_id  = var.cognito_user_pool_id
     cognito_app_client_id = var.cognito_app_client_id
-    frontend_origins       = var.frontend_origins
+    frontend_origins      = var.frontend_origins
   })
 }
 

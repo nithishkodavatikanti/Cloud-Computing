@@ -69,7 +69,6 @@ variable "tags" {
   default = {}
 }
 
-
 variable "cognito_region" {
   description = "AWS region containing the Cognito User Pool."
   type        = string

@@ -51,9 +51,7 @@ class Settings:
     cognito_region: str = field(default_factory=lambda: _env("COGNITO_AWS_REGION", ""))
     cognito_user_pool_id: str = field(default_factory=lambda: _env("COGNITO_USER_POOL_ID", ""))
     cognito_app_client_id: str = field(default_factory=lambda: _env("COGNITO_APP_CLIENT_ID", ""))
-    frontend_origins: str = field(
-        default_factory=lambda: _env("FRONTEND_ORIGINS", "http://localhost:5173")
-    )
+    frontend_origins: str = field(default_factory=lambda: _env("FRONTEND_ORIGINS", "http://localhost:5173"))
 
     # Database
     database_url: str = field(

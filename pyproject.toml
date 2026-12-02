@@ -7,6 +7,9 @@ extend-exclude = ["terraform", "load-testing"]
 select = ["E", "F", "W", "I", "UP", "B"]
 ignore = ["E501"]  # line length handled by ruff format; avoid noisy long-string flags
 
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]  # FastAPI dependency injection pattern
+
 [tool.ruff.lint.per-file-ignores]
 "app/tests/*" = ["B017"]  # allow broad exception assertions in tests if any
 

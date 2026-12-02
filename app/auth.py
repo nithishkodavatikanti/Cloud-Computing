@@ -5,6 +5,7 @@ The frontend must send a Cognito *access token* in the Authorization header:
 
 Cognito group names in this repository are lowercase: ``admin`` and ``customer``.
 """
+
 from __future__ import annotations
 
 from functools import lru_cache

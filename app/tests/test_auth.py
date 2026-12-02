@@ -1,4 +1,5 @@
 """Tests for Cognito-protected API behavior without calling AWS."""
+
 from __future__ import annotations
 
 from app.auth import get_current_user
