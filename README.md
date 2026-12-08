@@ -255,42 +255,44 @@ To ensure FinOps accountability, infrastructure costs are modeled across an idle
 
 ## Local Setup & Testing
 
-**Prerequisites:** Docker & Docker Compose, Node.js (v18+), Python 3.12, Terraform (v1.6+).
+**Prerequisite:** Docker Desktop (or Docker Engine with Compose). Run these in the project folder:
 
 ```bash
-# 1. Clone the repository
-git clone git@github.com:nithishkodavatikanti/Cloud-Computing.git
-cd Cloud-Computing
-
-# 2. Configure local environment variables
-cp .env.example .env
-
-# 3. Start backend, PostgreSQL, Redis, Prometheus, and Grafana
 docker compose up --build
+```
 
-# 4. Start the React frontend (in a second terminal)
+Then open **http://localhost:5173**.
+
+| Demo account | Password | Role |
+| --- | --- | --- |
+| admin@example.com | Admin@1234 | admin |
+| demo@example.com | Demo@1234 | customer |
+
+The demo login works only on your own computer (`DEV_AUTH`, see `docs/BACKEND-INTEGRATION.md`).
+
+| Service | Address |
+| --- | --- |
+| Shop | http://localhost:5173 |
+| API | http://localhost:8080 (`/health`, `/products`) |
+| API docs | http://localhost:8080/docs |
+| Prometheus / Grafana | http://localhost:9090 / http://localhost:3000 |
+
+### Frontend with live reload (needs Node.js 22)
+
+```bash
+docker compose up --build -d nginx   # backend only
 cd frontend
+cp .env.example .env                 # if you have no .env yet
 npm install
 npm run dev
 ```
 
-### Verification & Test Commands
+### Tests
 
 ```bash
-# Check API health
-curl http://localhost:8000/health
-
-# Run hermetic backend unit tests (in-memory SQLite + fake Redis)
-cd app && pytest -q
-
-# Run Locust load tests
-cd load-testing && locust -f locustfile.py
+pip install -r app/requirements.txt
+pytest                               # from the project folder; no database needed
 ```
-
-- **Frontend (Local):** `http://localhost:5173`
-- **FastAPI Docs:** `http://localhost:8000/docs`
-- **Prometheus:** `http://localhost:9090`
-- **Grafana:** `http://localhost:3000`
 
 ---
 

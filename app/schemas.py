@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
+
+MAX_INT = 2_147_483_647
+OrderStatus = Literal["Processing", "Shipped", "Delivered", "Cancelled"]
+
+
+def _text(max_length: int, min_length: int = 1):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length)]
 
 
 class Product(BaseModel):
@@ -14,6 +24,66 @@ class Product(BaseModel):
     price: float = Field(..., ge=0)
     stock: int = Field(..., ge=0)
     category: str
+    # The database column is image_url; the frontend calls it "image".
+    image: str | None = Field(None, validation_alias=AliasChoices("image_url", "image"))
+    featured: bool = False
+
+
+class ProductInput(BaseModel):
+    name: _text(200)
+    description: _text(2000, min_length=0) = ""
+    price: float = Field(..., ge=0.01, le=1_000_000)
+    stock: int = Field(..., ge=0, le=1_000_000)
+    category: _text(100)
+    image_url: _text(500, min_length=0) | None = None
+    featured: bool = False
+
+
+class Restock(BaseModel):
+    quantity: int = Field(..., gt=0, le=1_000_000)
+
+
+class OrderLine(BaseModel):
+    productId: int = Field(..., gt=0, le=MAX_INT)
+    quantity: int = Field(..., gt=0, le=1000)
+
+
+class ShippingAddress(BaseModel):
+    fullName: _text(200)
+    email: _text(256, min_length=3)
+    street: _text(200)
+    postalCode: _text(20)
+    city: _text(100)
+    country: _text(100)
+
+
+class OrderCreate(BaseModel):
+    items: list[OrderLine] = Field(..., min_length=1, max_length=50)
+    shippingAddress: ShippingAddress
+    paymentMethod: Literal["card", "paypal", "transfer"]
+
+
+class StatusUpdate(BaseModel):
+    status: OrderStatus
+
+
+class OrderItemOut(BaseModel):
+    productId: int | None
+    name: str
+    price: float
+    quantity: int
+
+
+class OrderOut(BaseModel):
+    id: str
+    status: OrderStatus
+    createdAt: datetime
+    items: list[OrderItemOut]
+    shippingAddress: ShippingAddress
+    paymentMethod: str
+    subtotal: float
+    shipping: float
+    total: float
 
 
 class ProductList(BaseModel):

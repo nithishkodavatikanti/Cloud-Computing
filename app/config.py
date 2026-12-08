@@ -53,6 +53,10 @@ class Settings:
     cognito_app_client_id: str = field(default_factory=lambda: _env("COGNITO_APP_CLIENT_ID", ""))
     frontend_origins: str = field(default_factory=lambda: _env("FRONTEND_ORIGINS", "http://localhost:5173"))
 
+    # Accept the frontend's demo login. Only honoured when ENVIRONMENT=local and
+    # Cognito is not configured. Never enable this on a shared or public server.
+    dev_auth: bool = field(default_factory=lambda: _env_bool("DEV_AUTH", False))
+
     # Database
     database_url: str = field(
         default_factory=lambda: _env("DATABASE_URL", "postgresql+psycopg://shop:shop@postgres:5432/shop")

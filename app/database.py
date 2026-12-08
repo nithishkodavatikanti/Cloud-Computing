@@ -10,13 +10,13 @@ import logging
 import time
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Numeric, create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import settings
 from .metrics import DB_AVAILABLE
-from .models import Base, Product
+from .models import Base, Order, OrderItem, Product  # noqa: F401  (re-exported)
 
 logger = logging.getLogger(settings.app_name)
 
@@ -54,15 +54,34 @@ def init_db() -> None:
             lock_conn.commit()
 
 
+def _upgrade_products_table() -> None:
+    """Bring a ``products`` table from an older version up to date.
+
+    ``create_all`` only creates missing tables; it never changes existing ones.
+    """
+    if engine.dialect.name != "postgresql":
+        return
+    columns = {c["name"]: c for c in inspect(engine).get_columns("products")}
+    price_type = columns["price"]["type"]
+    with engine.begin() as conn:
+        # Float is a subclass of Numeric in SQLAlchemy, so check the exact scale.
+        if not (isinstance(price_type, Numeric) and getattr(price_type, "scale", None) == 2):
+            conn.execute(text("ALTER TABLE products ALTER COLUMN price TYPE NUMERIC(10,2)"))
+        conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)"))
+        conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false"))
+
+
 def _init_db_unlocked() -> None:
     """Create tables and seed demo products if empty (local/dev only)."""
     Base.metadata.create_all(bind=engine)
+    _upgrade_products_table()
     with session_scope() as session:
         if session.query(Product).count() == 0:
             session.add_all(
                 [
                     Product(
                         name="Wireless Mouse",
+                        featured=True,
                         description="Ergonomic 2.4GHz mouse.",
                         price=24.99,
                         stock=120,
@@ -84,6 +103,7 @@ def _init_db_unlocked() -> None:
                     ),
                     Product(
                         name='27" Monitor',
+                        featured=True,
                         description="1440p IPS panel.",
                         price=329.0,
                         stock=25,
@@ -105,6 +125,7 @@ def _init_db_unlocked() -> None:
                     ),
                     Product(
                         name="External SSD 1TB",
+                        featured=True,
                         description="USB 3.2 NVMe drive.",
                         price=119.0,
                         stock=60,
@@ -112,6 +133,7 @@ def _init_db_unlocked() -> None:
                     ),
                     Product(
                         name="Noise-cancelling Headphones",
+                        featured=True,
                         description="Bluetooth over-ear.",
                         price=199.0,
                         stock=35,

@@ -4,7 +4,9 @@ Endpoints:
   GET  /health            Liveness probe (always 200 while process is alive).
   GET  /ready             Readiness probe (checks DB + Redis).
   GET  /metrics           Prometheus metrics.
-  GET  /products          Paginated product listing (Redis-cached).
+  GET  /products          Product listing with search/category/sort (Redis-cached).
+  *    /products...       Admin create/update/delete/restock (product_routes.py).
+  *    /orders...         Customer and admin orders (order_routes.py).
   GET  /products/{id}     Product details (Redis-cached).
   POST /admin/seed        Re-seed demo products (dev only).
 
@@ -18,23 +20,28 @@ Reliability features:
 
 from __future__ import annotations
 
+import json
 import signal
 import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import func, or_, select
 
 from . import cache, database, metrics
 from .auth import require_admin
 from .auth_routes import router as auth_router
 from .config import settings
 from .logging_config import configure_logging
-from .schemas import HealthStatus, Product, ProductList, ReadinessStatus
+from .order_routes import router as order_router
+from .product_routes import router as product_router
+from .schemas import MAX_INT, HealthStatus, Product, ProductList, ReadinessStatus
 
 logger = configure_logging()
 
@@ -107,6 +114,8 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.include_router(auth_router)
+app.include_router(product_router)
+app.include_router(order_router)
 
 
 # --- Middleware -------------------------------------------------------------
@@ -212,25 +221,54 @@ def prometheus_metrics() -> Response:
 
 
 @app.get("/products", response_model=ProductList, tags=["products"])
-def list_products(page: int = 1, page_size: int = 20):
+def list_products(
+    page: int = 1,
+    page_size: int = 20,
+    search: str = Query("", max_length=100),
+    category: str = Query("", max_length=100),
+    sort: Literal["featured", "price-asc", "price-desc", "name-asc"] = "featured",
+):
     _maybe_inject_latency()
     _maybe_inject_failure()
     _maybe_burn_cpu()
 
-    page = max(page, 1)
+    page = max(1, min(page, 1_000_000))
     page_size = max(1, min(page_size, 100))
-    cache_key = f"products:list:{page}:{page_size}"
+    search, category = search.strip().lower(), category.strip().lower()
+    cache_key = "products:list:" + json.dumps([page, page_size, sort, category, search])
     cached = cache.cache_get(cache_key)
     if cached is not None:
         return ProductList(**cached)
 
-    with database.session_scope() as session:
-        from sqlalchemy import func, select
+    model = database.Product
+    filters = []
+    if category:
+        filters.append(func.lower(model.category) == category)
+    if search:
+        filters.append(
+            or_(
+                *(
+                    func.lower(c).contains(search, autoescape=True)
+                    for c in (model.name, model.description, model.category)
+                )
+            )
+        )
+    ordering = {
+        "featured": [model.featured.desc()],
+        "price-asc": [model.price.asc()],
+        "price-desc": [model.price.desc()],
+        "name-asc": [func.lower(model.name).asc()],
+    }[sort]
 
-        total = session.execute(select(func.count(database.Product.id))).scalar_one()
+    with database.session_scope() as session:
+        total = session.execute(select(func.count(model.id)).where(*filters)).scalar_one()
         rows = (
             session.execute(
-                select(database.Product).order_by(database.Product.id).offset((page - 1) * page_size).limit(page_size)
+                select(model)
+                .where(*filters)
+                .order_by(*ordering, model.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
             )
             .scalars()
             .all()
@@ -249,7 +287,7 @@ def list_products(page: int = 1, page_size: int = 20):
 
 
 @app.get("/products/{product_id}", response_model=Product, tags=["products"])
-def get_product(product_id: int):
+def get_product(product_id: int = Path(..., ge=1, le=MAX_INT)):
     _maybe_inject_latency()
     _maybe_inject_failure()
 
@@ -259,8 +297,6 @@ def get_product(product_id: int):
         return Product(**cached)
 
     with database.session_scope() as session:
-        from sqlalchemy import select
-
         product = session.execute(
             select(database.Product).where(database.Product.id == product_id)
         ).scalar_one_or_none()
@@ -276,9 +312,11 @@ def get_product(product_id: int):
 def reseed(_user: dict = Depends(require_admin)):
     """Re-seed demo products. Intended for local/dev environments only."""
     with database.session_scope() as session:
+        old_ids = [row.id for row in session.query(database.Product.id)]
         session.query(database.Product).delete()
         session.commit()
     database.init_db()
+    cache.invalidate_products(*old_ids)
     return {"status": "reseeded"}
 
 

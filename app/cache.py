@@ -73,6 +73,21 @@ def cache_set(key: str, value: Any) -> None:
         logger.warning("cache.set_failed", extra={"key": key, "error": str(exc)})
 
 
+def invalidate_products(*product_ids: int) -> None:
+    """Drop cached product data after a change. A Redis outage is only logged."""
+    client = get_client()
+    if client is None:
+        return
+    try:
+        keys = [f"products:detail:{pid}" for pid in product_ids]
+        keys.extend(client.scan_iter(match="products:list:*"))
+        if keys:
+            client.delete(*keys)
+    except RedisError as exc:
+        REDIS_AVAILABLE.set(0)
+        logger.warning("cache.invalidate_failed", extra={"error": str(exc)})
+
+
 def ping() -> bool:
     client = get_client()
     if client is None:

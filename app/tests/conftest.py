@@ -31,6 +31,13 @@ class FakeRedis:
     def setex(self, key: str, ttl: int, value: str) -> None:
         self.store[key] = value
 
+    def scan_iter(self, match: str):
+        return [k for k in self.store if k.startswith(match.rstrip("*"))]
+
+    def delete(self, *keys: str) -> None:
+        for key in keys:
+            self.store.pop(key, None)
+
     def ping(self) -> bool:
         return True
 

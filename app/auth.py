@@ -22,10 +22,26 @@ from .config import settings
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _cognito_values() -> tuple[str, str, str]:
+    """Configured Cognito values; ``replace...`` placeholders count as empty."""
+    values = (settings.cognito_region, settings.cognito_user_pool_id, settings.cognito_app_client_id)
+    region, user_pool_id, client_id = ("" if v.strip().lower().startswith("replace") else v.strip() for v in values)
+    return region, user_pool_id, client_id
+
+
+def _dev_user(token: str) -> dict[str, Any] | None:
+    """Claims for a local demo token ``demo:<user-id>:<role>``, if that mode is on."""
+    _, user_pool_id, client_id = _cognito_values()
+    if not settings.dev_auth or settings.environment != "local" or user_pool_id or client_id:
+        return None
+    parts = token.split(":")
+    if len(parts) != 3 or parts[0] != "demo" or not 0 < len(parts[1]) <= 64 or parts[2] not in {"admin", "customer"}:
+        return None
+    return {"sub": parts[1], "username": parts[1], "cognito:groups": [parts[2]]}
+
+
 def _cognito_configuration() -> tuple[str, str, str]:
-    region = settings.cognito_region.strip()
-    user_pool_id = settings.cognito_user_pool_id.strip()
-    client_id = settings.cognito_app_client_id.strip()
+    region, user_pool_id, client_id = _cognito_values()
     if not region or not user_pool_id or not client_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -93,7 +109,7 @@ async def get_current_user(
             detail="Authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return verify_cognito_access_token(credentials.credentials)
+    return _dev_user(credentials.credentials) or verify_cognito_access_token(credentials.credentials)
 
 
 def _groups(user: dict[str, Any]) -> set[str]:
@@ -121,7 +137,9 @@ def require_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
 
 
 def require_customer_or_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    """Allow signed-in customers and admins."""
-    if get_user_role(user) not in {"customer", "admin"}:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer or admin access required")
+    """Allow every signed-in user.
+
+    A new sign-up belongs to no Cognito group yet (role ``unassigned``) and is
+    treated as a customer. Admin rights still require the ``admin`` group.
+    """
     return user

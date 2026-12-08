@@ -79,7 +79,7 @@ module "compute" {
   cognito_region        = var.region
   cognito_user_pool_id  = module.auth.user_pool_id
   cognito_app_client_id = module.auth.user_pool_client_id
-  frontend_origins      = "https://${module.frontend.cloudfront_domain_name}"
+  frontend_origins      = "https://${module.frontend.cloudfront_domain_name},http://localhost:5173"
   certificate_arn       = null
   tags                  = local.common_tags
 }

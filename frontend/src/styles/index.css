@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+/* Design tokens (colors and fonts) used across the whole app.
+   Tailwind turns each --color-brand-* into classes like bg-brand-600 and text-brand-700. */
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-900: #312e81;
+}
+
+body {
+  @apply bg-slate-50 font-sans text-slate-900 antialiased;
+}

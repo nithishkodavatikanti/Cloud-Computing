@@ -54,6 +54,8 @@ services:
       COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
       COGNITO_APP_CLIENT_ID: ${COGNITO_APP_CLIENT_ID:-}
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:5173}
+      # Demo login for local use. Ignored as soon as real Cognito values are set.
+      DEV_AUTH: ${DEV_AUTH:-true}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -66,8 +68,22 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80" # this computer only, because the demo login is on
     depends_on: [app]
+    networks: [sre-net]
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:8080
+        VITE_USE_MOCK_AUTH: ${VITE_USE_MOCK_AUTH:-true}
+        VITE_COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
+        VITE_COGNITO_CLIENT_ID: ${COGNITO_APP_CLIENT_ID:-}
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on: [nginx]
     networks: [sre-net]
     restart: unless-stopped
 
