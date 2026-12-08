@@ -1,6 +1,6 @@
 variable "region" {
   type    = string
-  default = "us-east-1"
+  default = "eu-central-1"
 }
 
 variable "vpc_cidr" {
@@ -16,27 +16,22 @@ variable "db_name" {
   type    = string
   default = "shop"
 }
+
 variable "ami_id" {
   type        = string
-  description = "Amazon Linux 2023 AMI id for the app region."
+  default     = null
+  description = "Optional AMI override. Default: latest Amazon Linux 2023 from SSM."
 }
-variable "ecr_image" {
+
+variable "image_tag" {
   type        = string
-  description = "ECR image URI to deploy."
+  default     = "latest"
+  description = "Tag of the API image in the project's ECR repository."
 }
-variable "redis_auth_token" {
-  type        = string
-  sensitive   = true
-  description = "Redis AUTH token via TF_VAR_redis_auth_token / Secrets Manager."
-}
-variable "certificate_arn" {
+
+variable "alert_email" {
   type        = string
   nullable    = true
   default     = null
-  description = "ACM certificate ARN for the HTTPS listener."
-}
-variable "alert_email" {
-  type     = string
-  nullable = true
-  default  = null
+  description = "Email for CloudWatch alarm notifications (confirm the SNS subscription email)."
 }

@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom'
 import { CheckCircleIcon } from '../components/icons.jsx'
 import { getOrderById } from '../services/orderService.js'
+import { useAuth } from '../hooks/useAuth.js'
 import { useAsync } from '../hooks/useAsync.js'
 import { formatPrice } from '../utils/format.js'
 import { paymentLabel } from '../utils/payment.js'
@@ -9,7 +10,8 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeSty
 
 export default function OrderConfirmationPage() {
   const { orderId } = useParams()
-  const { data: order, loading, error } = useAsync(() => getOrderById(orderId), [orderId])
+  const { user, isAdmin } = useAuth()
+  const { data: order, loading, error } = useAsync(() => getOrderById(orderId, { userId: user.id, isAdmin }), [orderId])
 
   if (loading) {
     return (
@@ -122,4 +124,4 @@ export default function OrderConfirmationPage() {
       </div>
     </div>
   )
-}
+}

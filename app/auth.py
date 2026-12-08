@@ -137,9 +137,11 @@ def require_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
 
 
 def require_customer_or_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    """Allow every signed-in user.
+    """Allow members of the Cognito ``customer`` or ``admin`` group.
 
-    A new sign-up belongs to no Cognito group yet (role ``unassigned``) and is
-    treated as a customer. Admin rights still require the ``admin`` group.
+    New sign-ups are put into ``customer`` by the Cognito post-confirmation
+    Lambda (terraform/modules/auth). A token without either group is refused.
     """
+    if get_user_role(user) not in {"customer", "admin"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer access required")
     return user

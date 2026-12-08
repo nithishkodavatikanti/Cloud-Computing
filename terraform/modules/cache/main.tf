@@ -1,4 +1,22 @@
-terraform { required_version = ">= 1.7.0" }
+# Redis AUTH token: generated here and stored in Secrets Manager so app
+# instances can read it at boot. ElastiCache needs the token in its own
+# configuration, so it is also in the (encrypted, access-restricted) state.
+resource "random_password" "auth" {
+  length  = 40
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "auth" {
+  name                    = "${var.name_prefix}/redis/auth-token"
+  description             = "AUTH token for ${var.name_prefix} ElastiCache Redis"
+  recovery_window_in_days = var.secret_recovery_days
+  tags                    = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "auth" {
+  secret_id     = aws_secretsmanager_secret.auth.id
+  secret_string = random_password.auth.result
+}
 
 resource "aws_elasticache_subnet_group" "this" {
   name        = "${var.name_prefix}-redis-subnet-group"
@@ -29,7 +47,7 @@ resource "aws_elasticache_replication_group" "this" {
   multi_az_enabled           = var.num_cache_clusters > 1
   at_rest_encryption_enabled = true
   transit_encryption_enabled = true
-  auth_token                 = var.auth_token # provide via a Secrets Manager secret in production
+  auth_token                 = random_password.auth.result
   engine                     = "redis"
   engine_version             = var.engine_version
   maintenance_window         = "sun:05:30-sun:06:30"

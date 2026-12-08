@@ -4,9 +4,25 @@ locals {
     Project     = "sre-reliability-platform"
     Environment = "prod"
     ManagedBy   = "terraform"
-    Repo        = "sre-reliability-platform"
+    Repo        = "Cloud-Computing"
   }
-  azs = ["${var.region}a", "${var.region}b", "${var.region}c"]
+  azs        = ["${var.region}a", "${var.region}b", "${var.region}c"]
+  account_id = data.aws_caller_identity.current.account_id
+  ami_id     = coalesce(var.ami_id, nonsensitive(data.aws_ssm_parameter.al2023.value))
+  ecr_image  = "${module.registry.repository_url}:${var.image_tag}"
+}
+
+data "aws_caller_identity" "current" {}
+
+# Latest Amazon Linux 2023 AMI for the region (override with var.ami_id).
+data "aws_ssm_parameter" "al2023" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
+# Shared secret CloudFront sends to the ALB (X-Origin-Verify header).
+resource "random_password" "origin_verify" {
+  length  = 40
+  special = false
 }
 
 module "networking" {
@@ -14,7 +30,7 @@ module "networking" {
   name_prefix        = local.name_prefix
   cidr               = var.vpc_cidr
   azs                = local.azs
-  single_nat_gateway = false # HA: one NAT gateway per AZ in prod
+  single_nat_gateway = false # HA: one NAT gateway per AZ
   tags               = local.common_tags
 }
 
@@ -26,10 +42,18 @@ module "security" {
   tags        = local.common_tags
 }
 
+module "registry" {
+  source       = "../../modules/registry"
+  name_prefix  = local.name_prefix
+  force_delete = false
+  tags         = local.common_tags
+}
+
 module "storage" {
-  source      = "../../modules/storage"
-  bucket_name = "${local.name_prefix}-ops"
-  tags        = local.common_tags
+  source        = "../../modules/storage"
+  bucket_name   = "${local.name_prefix}-ops-${local.account_id}"
+  force_destroy = false
+  tags          = local.common_tags
 }
 
 module "database" {
@@ -47,14 +71,14 @@ module "database" {
 }
 
 module "cache" {
-  source             = "../../modules/cache"
-  name_prefix        = local.name_prefix
-  private_subnet_ids = module.networking.private_subnet_ids
-  redis_sg_id        = module.security.redis_sg_id
-  node_type          = "cache.r6g.large"
-  num_cache_clusters = 2 # prod: multi-AZ failover
-  auth_token         = var.redis_auth_token
-  tags               = local.common_tags
+  source               = "../../modules/cache"
+  name_prefix          = local.name_prefix
+  private_subnet_ids   = module.networking.private_subnet_ids
+  redis_sg_id          = module.security.redis_sg_id
+  node_type            = "cache.r6g.large"
+  num_cache_clusters   = 2 # prod: multi-AZ failover
+  secret_recovery_days = 7
+  tags                 = local.common_tags
 }
 
 module "auth" {
@@ -74,23 +98,38 @@ module "compute" {
   private_subnet_ids         = module.networking.private_subnet_ids
   alb_sg_id                  = module.security.alb_sg_id
   app_sg_id                  = module.security.app_sg_id
-  ami_id                     = var.ami_id
+  ami_id                     = local.ami_id
   instance_type              = "t3.medium"
   min_size                   = 3
   desired_size               = 3
   max_size                   = 12
   cpu_target                 = 55
   enable_alb_request_scaling = true
-  alb_requests_per_target    = 800
-  ecr_image                  = var.ecr_image
+  ecr_image                  = local.ecr_image
+  ecr_repository_arn         = module.registry.repository_arn
   db_host                    = module.database.db_address
+  db_name                    = var.db_name
   db_secret_arn              = module.database.db_secret_arn
-  redis_host                 = module.cache.redis_configuration_endpoint
+  redis_host                 = module.cache.redis_primary_endpoint
+  redis_secret_arn           = module.cache.auth_secret_arn
   cognito_region             = var.region
   cognito_user_pool_id       = module.auth.user_pool_id
   cognito_app_client_id      = module.auth.user_pool_client_id
-  certificate_arn            = var.certificate_arn
-  tags                       = local.common_tags
+  origin_verify_secret       = random_password.origin_verify.result
+  log_retention_days         = 90
+  # Browser and API share the CloudFront origin, so CORS is only needed for local dev.
+  frontend_origins = "http://localhost:5173"
+  tags             = local.common_tags
+}
+
+module "frontend" {
+  source               = "../../modules/frontend"
+  name_prefix          = local.name_prefix
+  environment          = "prod"
+  bucket_suffix        = local.account_id
+  alb_dns_name         = module.compute.alb_dns_name
+  origin_verify_secret = random_password.origin_verify.result
+  tags                 = local.common_tags
 }
 
 module "monitoring" {
@@ -98,11 +137,11 @@ module "monitoring" {
   name_prefix             = local.name_prefix
   region                  = var.region
   alert_email             = var.alert_email
-  log_retention_days      = 90
   asg_name                = module.compute.asg_name
   alb_arn_suffix          = module.compute.alb_arn_suffix
   target_group_arn_suffix = module.compute.target_group_arn_suffix
   db_identifier           = module.database.db_identifier
-  redis_cluster_id        = module.cache.replication_group_id
+  redis_node_id           = module.cache.primary_node_id
+  app_log_group_name      = module.compute.app_log_group_name
   tags                    = local.common_tags
 }

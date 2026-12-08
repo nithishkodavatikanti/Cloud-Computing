@@ -14,24 +14,63 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
-# CloudWatch log groups
-resource "aws_cloudwatch_log_group" "app" {
-  name              = "/aws/ec2/${var.name_prefix}-app"
-  retention_in_days = var.log_retention_days
-  kms_key_id        = var.kms_key_id
-  tags              = var.tags
+# ---------------------------------------------------------------------------
+# Application metrics from the structured JSON logs (log group owned by the
+# compute module). Every request logs status + duration_ms; these filters turn
+# them into CloudWatch metrics in the namespace "<name_prefix>/App".
+# ---------------------------------------------------------------------------
+resource "aws_cloudwatch_log_metric_filter" "app_5xx" {
+  name           = "${var.name_prefix}-app-5xx"
+  log_group_name = var.app_log_group_name
+  pattern        = "{ $.message = \"http.request.end\" && $.status >= 500 }"
+  metric_transformation {
+    name          = "App5xxCount"
+    namespace     = "${var.name_prefix}/App"
+    value         = "1"
+    default_value = "0"
+  }
 }
 
-resource "aws_cloudwatch_log_group" "alb" {
-  name              = "/aws/alb/${var.name_prefix}"
-  retention_in_days = var.log_retention_days
-  kms_key_id        = var.kms_key_id
-  tags              = var.tags
+resource "aws_cloudwatch_log_metric_filter" "app_latency" {
+  name           = "${var.name_prefix}-app-latency"
+  log_group_name = var.app_log_group_name
+  pattern        = "{ $.message = \"http.request.end\" && $.path != \"/health\" }"
+  metric_transformation {
+    name      = "AppRequestDurationMs"
+    namespace = "${var.name_prefix}/App"
+    value     = "$.duration_ms"
+    unit      = "Milliseconds"
+  }
 }
 
-# ---------------------------------------------------------------------------
-# Alarms
-# ---------------------------------------------------------------------------
+resource "aws_cloudwatch_log_metric_filter" "redis_degraded" {
+  name           = "${var.name_prefix}-redis-degraded"
+  log_group_name = var.app_log_group_name
+  pattern        = "{ $.message = \"cache.*\" && $.level = \"WARNING\" }"
+  metric_transformation {
+    name          = "CacheDegradedEvents"
+    namespace     = "${var.name_prefix}/App"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "app_p95_latency" {
+  alarm_name          = "${var.name_prefix}-app-p95-latency"
+  alarm_description   = "P95 API latency above SLO (500 ms) for 3 minutes"
+  namespace           = "${var.name_prefix}/App"
+  metric_name         = "AppRequestDurationMs"
+  extended_statistic  = "p95"
+  period              = 60
+  evaluation_periods  = 3
+  threshold           = 500
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  tags                = var.tags
+}
+
 resource "aws_cloudwatch_metric_alarm" "ec2_cpu_high" {
   alarm_name          = "${var.name_prefix}-ec2-cpu-high"
   namespace           = "AWS/EC2"
@@ -149,7 +188,7 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_high" {
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-  dimensions          = { CacheClusterId = var.redis_cluster_id }
+  dimensions          = { CacheClusterId = var.redis_node_id }
   tags                = var.tags
 }
 
@@ -164,7 +203,7 @@ resource "aws_cloudwatch_metric_alarm" "redis_memory_low" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-  dimensions          = { CacheClusterId = var.redis_cluster_id }
+  dimensions          = { CacheClusterId = var.redis_node_id }
   tags                = var.tags
 }
 
@@ -178,35 +217,73 @@ resource "aws_cloudwatch_dashboard" "this" {
       {
         type = "metric", x = 0, y = 0, width = 12, height = 6
         properties = {
-          title  = "ALB 5xx / Latency"
-          region = var.region
-          metrics = [
-            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "TargetGroup", var.target_group_arn_suffix, "LoadBalancer", var.alb_arn_suffix],
-            [".", "TargetResponseTime", ".", ".", ".", ".", { label = "Latency(s)" }]
-          ]
-          period = 60, stat = "Sum", view = "timeSeries"
+          title   = "Requests per minute (ALB)"
+          region  = var.region
+          metrics = [["AWS/ApplicationELB", "RequestCount", "LoadBalancer", var.alb_arn_suffix, { stat = "Sum" }]]
+          period  = 60, view = "timeSeries"
         }
       },
       {
         type = "metric", x = 12, y = 0, width = 12, height = 6
         properties = {
-          title  = "EC2 CPU / RDS CPU"
+          title  = "API latency P50 / P95 / P99 (ms, from app logs)"
           region = var.region
           metrics = [
-            ["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", var.asg_name],
-            ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", var.db_identifier]
+            ["${var.name_prefix}/App", "AppRequestDurationMs", { stat = "p50", label = "P50" }],
+            ["...", { stat = "p95", label = "P95" }],
+            ["...", { stat = "p99", label = "P99" }]
           ]
-          period = 300, stat = "Average", view = "timeSeries"
+          period = 60, view = "timeSeries"
         }
       },
       {
-        type = "metric", x = 0, y = 6, width = 24, height = 6
+        type = "metric", x = 0, y = 6, width = 12, height = 6
         properties = {
-          title  = "Healthy / Unhealthy hosts"
+          title  = "Errors: ALB target 5xx / app 5xx / Redis degraded"
           region = var.region
           metrics = [
+            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "TargetGroup", var.target_group_arn_suffix, "LoadBalancer", var.alb_arn_suffix],
+            ["${var.name_prefix}/App", "App5xxCount"],
+            [".", "CacheDegradedEvents"]
+          ]
+          period = 60, stat = "Sum", view = "timeSeries"
+        }
+      },
+      {
+        type = "metric", x = 12, y = 6, width = 12, height = 6
+        properties = {
+          title  = "Auto Scaling: in-service vs desired instances"
+          region = var.region
+          metrics = [
+            ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", var.asg_name],
+            [".", "GroupDesiredCapacity", ".", "."],
             ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", var.target_group_arn_suffix, "LoadBalancer", var.alb_arn_suffix],
             [".", "UnHealthyHostCount", ".", ".", ".", "."]
+          ]
+          period = 60, stat = "Average", view = "timeSeries"
+        }
+      },
+      {
+        type = "metric", x = 0, y = 12, width = 12, height = 6
+        properties = {
+          title  = "CPU: EC2 (ASG avg) / RDS / Redis"
+          region = var.region
+          metrics = [
+            ["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", var.asg_name],
+            ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", var.db_identifier],
+            ["AWS/ElastiCache", "CPUUtilization", "CacheClusterId", var.redis_node_id]
+          ]
+          period = 60, stat = "Average", view = "timeSeries"
+        }
+      },
+      {
+        type = "metric", x = 12, y = 12, width = 12, height = 6
+        properties = {
+          title  = "EC2 memory % (CloudWatch agent) / RDS connections"
+          region = var.region
+          metrics = [
+            ["CWAgent", "mem_used_percent", "AutoScalingGroupName", var.asg_name],
+            ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", var.db_identifier, { yAxis = "right" }]
           ]
           period = 60, stat = "Average", view = "timeSeries"
         }

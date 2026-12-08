@@ -15,6 +15,9 @@ from typing import Any
 
 from .config import settings
 
+# Attributes every LogRecord has; anything else was passed via ``extra=``.
+_STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {"message", "asctime", "taskName"}
+
 
 class JsonFormatter(logging.Formatter):
     """Render log records as single-line JSON."""
@@ -33,9 +36,8 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         # Merge any extra attributes attached to the record.
-        reserved = set(vars(record).keys())
-        for key, value in record.__dict__.items():
-            if key not in reserved and not key.startswith("_"):
+        for key, value in vars(record).items():
+            if key not in _STANDARD_ATTRS and key not in payload and not key.startswith("_"):
                 payload[key] = value
         return json.dumps(payload, default=str)
 

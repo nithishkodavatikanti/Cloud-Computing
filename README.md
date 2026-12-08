@@ -1,339 +1,564 @@
-# Cloud-Native E-Commerce & SRE Platform (CCws26)
+# CloudShop: Cloud-Native E-Commerce Platform on AWS (CCws26)
 
-A production-style **Cloud-Native E-Commerce & Site Reliability Engineering (SRE)** platform demonstrating reliability, fault tolerance, scalability, observability, role-based security, Infrastructure as Code, performance engineering, and FinOps cost modeling on AWS.
+CloudShop is an online shop with two user interfaces: a **storefront** for customers and an **admin portal** for shop staff. It runs on AWS in `eu-central-1` (Frankfurt). The whole platform is defined in Terraform, deployed with one command, and torn down with one command.
 
-It pairs a dual-role **React (Vite + Tailwind CSS)** frontend (Customer Storefront & Admin Portal) and a **FastAPI + PostgreSQL + Redis** backend with **AWS Cognito** RBAC, deployed on a multi-AZ AWS topology provisioned via modular **Terraform**, with **Prometheus / Grafana / CloudWatch / SNS** observability, **Locust** load testing, and documented **SLO/SLI/error-budget** targets.
-
----
-
-## Project Overview
-
-| Area | What This Project Demonstrates |
+| | |
 | --- | --- |
-| **Reliability & Fault Tolerance** | Multi-AZ EC2 Auto Scaling Group, RDS PostgreSQL, ElastiCache Redis with graceful fallback to degraded DB-only mode, `/health` & `/ready` probes, graceful shutdown |
-| **Security & RBAC** | AWS Cognito User Pool (`customer` and `admin` groups), JWT signature & claim verification in FastAPI, private subnets, least-privilege IAM & Security Groups, encryption at rest/in transit |
-| **Scalability & Performance** | ALB + ASG CPU target-tracking autoscaling, rolling instance refresh, Redis response caching, DB indexes & connection pooling, Locust load testing (P50/P95/P99) |
-| **Observability & Alerting** | Prometheus + Grafana locally, CloudWatch dashboards & alarms + SNS notifications in AWS, structured JSON logging with request correlation IDs |
-| **User Experience** | Dual-role React SPA (Customer Storefront + Admin Management Portal) hosted via S3 + CloudFront over HTTPS |
-| **Infrastructure as Code** | Modular Terraform (`auth`, `networking`, `security`, `compute`, `database`, `cache`, `storage`, `monitoring`) with S3 remote state & DynamoDB locking |
-| **Incident Response & Automation** | Documented incident response workflow, safe local failure simulations, and helper automation scripts |
-| **FinOps & Pricing** | Idle baseline vs. active workload cost modeling (1k / 10k / 50k users) and Price-per-User breakdown |
-| **CI/CD** | GitHub Actions for linting, `pytest` unit tests, `terraform fmt/validate`, and security checks |
+| **Frontend** | React 19 + Vite + Tailwind CSS, served by S3 + CloudFront |
+| **Backend** | Python FastAPI in Docker on an EC2 Auto Scaling Group behind an Application Load Balancer |
+| **Data** | Amazon RDS PostgreSQL (orders, products), Amazon ElastiCache Redis (cache) |
+| **Identity** | Amazon Cognito user pool with `customer` and `admin` groups |
+| **Observability** | CloudWatch (metrics, JSON logs, dashboard, alarms) + SNS email; Prometheus/Grafana locally |
+| **IaC / CI** | Terraform (10 modules, dev + prod), GitHub Actions (lint, tests, `terraform validate`, image and secret scans) |
 
-## Team & Responsibilities
+**Contents:** [Problem](#business-problem) · [Architecture](#architecture) · [Infrastructure as Code](#infrastructure-as-code) · [Security](#security) · [Monitoring](#monitoring) · [User Experience](#user-experience) · [Scalability & Load Testing](#scalability--load-testing) · [Pricing](#pricing) · [Local setup](#local-setup--tests)
 
-| Member | Role | Core Ownership |
+## Team
+
+| Member | Role | Main ownership |
 | --- | --- | --- |
-| **Nithish** | Cloud Infra & Security Lead | Terraform IaC (`VPC`, `ALB`, `ASG`, `RDS`, `ElastiCache`, `S3/CloudFront`, `Cognito`), remote state bootstrap, AWS deployment & teardown |
-| **Lalit** | Backend & API Engineer | FastAPI REST API, PostgreSQL schema, Redis caching & graceful fallback, Cognito JWT RBAC middleware, `pytest` suite |
-| **Varun** | Frontend & UX Engineer | React Customer Storefront & Admin Management Portal, Cognito auth integration, responsive UX, S3/CloudFront frontend deployment |
-| **Sid** | SRE, Performance & FinOps Lead | Prometheus, Grafana, CloudWatch/SNS alerting, Locust load testing, incident simulations, AWS pricing & Price-per-User models |
+| **Nithish** | Cloud infrastructure & security | Terraform modules, networking, IAM, Cognito, deployment and teardown |
+| **Lalit** | Backend & API | FastAPI, PostgreSQL schema, Redis caching and fallback, JWT/RBAC, pytest suite |
+| **Varun** | Frontend & UX | Storefront, admin portal, Cognito sign-up/sign-in, S3/CloudFront hosting |
+| **Sid** | SRE, performance & FinOps | CloudWatch/Prometheus/Grafana, alarms, Locust load tests, incident drills, cost model |
 
-## Business Problem
+## Business problem
 
-A growing online retailer needs an e-commerce platform where customers can browse and purchase products reliably while administrators manage catalog inventory securely. The business requires **high availability, low latency under traffic spikes, role-isolated security, fast failure recovery, and predictable cloud costs**. This platform demonstrates how a cloud engineering and SRE team designs, automates, secures, observes, and scales such a system end to end on AWS.
+A small online retailer wants to sell products online without running its own servers. The requirements:
 
-## Technology Stack
-
-AWS · Terraform · Docker / Docker Compose · Python FastAPI · React (Vite + Tailwind CSS) · PostgreSQL · Redis · AWS Cognito · Prometheus · Grafana · CloudWatch · SNS · Locust · GitHub Actions · Bash
+- **Customers** browse and search without an account, then sign up with their email and order in a few clicks.
+- **Staff** manage products, stock and orders in a separate, protected admin area.
+- The shop **stays up** when a server or the cache fails, and **handles traffic spikes** (sales, newsletters) without manual work.
+- Customer data stays in the EU, and only the right people can change the catalogue or see all orders.
+- Costs are **predictable** and low while traffic is small.
 
 ---
 
 ## Architecture
 
-### AWS Architecture
+### AWS architecture
 
 ```mermaid
 flowchart LR
-  User([Customers & Admins]) --> CF[CloudFront + S3<br/>React SPA]
-  User --> Cognito[AWS Cognito<br/>JWT Auth & RBAC]
-  User --> IGW[Internet Gateway]
-  IGW --> ALB[Application Load Balancer<br/>Public Subnets, 2 AZs]
-  ALB --> EC2a[EC2 FastAPI App<br/>Private Subnet AZ-a]
-  ALB --> EC2b[EC2 FastAPI App<br/>Private Subnet AZ-b]
-  EC2a --> RDS[(RDS PostgreSQL)]
-  EC2b --> RDS
-  EC2a --> Redis[(ElastiCache Redis)]
-  EC2b --> Redis
-  EC2a --> NAT[NAT Gateway] --> Internet((Internet))
-  EC2a & EC2b --> CW[CloudWatch<br/>Logs / Metrics / Alarms]
-  CW --> SNS[SNS Alert Topic]
-  EC2a & EC2b --> S3Ops[(S3 Ops Bucket<br/>Backups & Logs)]
+  user([Customers & admins<br/>browser]) -->|HTTPS| cf
+
+  subgraph edge[Edge]
+    cf[CloudFront<br/>one HTTPS domain]
+    cognito[Cognito user pool<br/>groups: customer, admin]
+  end
+  user -->|sign-up / sign-in<br/>SRP over HTTPS| cognito
+  cognito -. post-confirmation .-> lambda[Lambda<br/>add to 'customer']
+
+  cf -->|"/*"| s3[(S3 bucket<br/>React build, private)]
+  cf -->|"/api/* + secret header"| alb
+
+  subgraph vpc["VPC 10.20.0.0/16 (2 AZs)"]
+    subgraph public[Public subnets]
+      alb[Application Load Balancer<br/>accepts only CloudFront]
+      nat[NAT gateway]
+    end
+    subgraph private[Private subnets]
+      asg[EC2 Auto Scaling Group<br/>2-4 × t3.small<br/>Docker: FastAPI]
+      rds[(RDS PostgreSQL 16)]
+      redis[(ElastiCache Redis 7<br/>TLS + AUTH)]
+    end
+  end
+  alb --> asg
+  asg --> rds
+  asg --> redis
+  asg -->|ECR, Secrets Manager,<br/>CloudWatch, Cognito JWKS| nat
+
+  ecr[(ECR<br/>API image)] -.pull.-> asg
+  sm[(Secrets Manager<br/>DB password, Redis token)] -.read at boot.-> asg
+  asg -->|JSON logs, metrics| cw[CloudWatch<br/>dashboard, alarms]
+  cw --> sns[SNS → email]
 ```
 
-### Local Docker Architecture
+**How a request flows:** the browser loads the React app from CloudFront (`https://<id>.cloudfront.net`). API calls go to the **same domain** under `/api/...`. CloudFront strips the prefix, adds a secret `X-Origin-Verify` header and forwards the request to the ALB. The ALB only accepts traffic from CloudFront's IP ranges that carries that header, and passes it to a healthy FastAPI instance in a private subnet. The instance checks the Cognito access token, then reads from Redis or PostgreSQL. Because page and API share one HTTPS origin, there is no mixed content and no CORS.
+
+### Why AWS
+
+We compared the three large providers on what this project needs:
+
+| Need | AWS | Azure | Google Cloud |
+| --- | --- | --- | --- |
+| User sign-up/sign-in with **groups in the token** | Cognito: groups arrive as the `cognito:groups` JWT claim; free up to 10,000 MAU | Entra External ID: app roles possible, more setup | Identity Platform: custom claims need extra code |
+| Managed PostgreSQL + Redis in the same VPC | RDS + ElastiCache | Azure Database + Azure Cache | Cloud SQL + Memorystore |
+| CDN + private bucket + path routing to an API in one place | CloudFront (OAC, functions, multiple origins) | Front Door | Cloud CDN + load balancer |
+| Terraform provider maturity, examples | Largest | Good | Good |
+| EU region | Frankfurt, close to our users (GDPR, low latency) | Germany West Central | Frankfurt |
+| Team experience | All four members had used AWS before | Little | Little |
+
+All three could run the shop. AWS won because Cognito gives us roles in the token with no extra code, CloudFront can serve the site and the API under one domain, and the team already knew it. That gave us the most time for reliability and observability work.
+
+### Containers vs. managed services
+
+Our rule: **manage it ourselves only where it is our own code**. Everything stateful or generic is a managed service.
+
+| Component | Choice | Why |
+| --- | --- | --- |
+| API (our code) | **Docker container on EC2** (Auto Scaling Group) | The same image runs locally and in AWS. EC2 gives us OS-level metrics (memory, disk) and simple CPU target-tracking. We picked it over ECS/Fargate to keep the moving parts few and the idle cost low (two t3.small instances). Moving to ECS later only needs a new compute module. |
+| Database | **RDS PostgreSQL** (managed) | Backups, patching, encryption, Multi-AZ failover and a managed master password without any work from us. Orders need transactions and row locks. |
+| Cache | **ElastiCache Redis** (managed) | A shared cache for all instances. It is optional: the API falls back to PostgreSQL when Redis is down. |
+| Frontend | **S3 + CloudFront** (managed, no servers) | A static build needs no compute. Global edge caching and HTTPS for free with the default certificate. |
+| Identity | **Cognito** (managed) | We never store passwords. Email verification, password reset and token signing come built in. |
+| Sign-up hook | **Lambda** (serverless) | Runs a few times a day, so a server would be wasted. |
+| Image registry | **ECR** (managed) | Private, scanned on push, pulled with the instance role. |
+| Local development | **Docker Compose** | Postgres, Redis, Nginx, Prometheus, Grafana and Locust in containers, so the whole team runs the same stack. |
+
+### Reliability and fault tolerance
+
+- **Multi-AZ:** instances, NAT and subnets span two availability zones (three in prod). The ASG replaces any instance the ALB marks unhealthy (`/health`, 15 s interval).
+- **Graceful degradation:** if Redis fails, requests go to PostgreSQL with short timeouts. The site stays up and only gets slower. A log metric counts these events.
+- **Safe deployments:** rolling instance refresh keeps at least 50 % of instances healthy, with a 180 s warm-up.
+- **Order integrity:** an order is one database transaction. Rows are locked in ID order so two buyers can never both take the last item, and prices always come from the database, never from the browser.
+- **Probes:** `/health` (liveness) and `/ready` (database reachable). The app shuts down gracefully on `SIGTERM`.
+
+### Local architecture (Docker Compose)
 
 ```mermaid
 flowchart LR
-  Browser([Browser :5173]) --> Frontend[React + Vite]
-  Frontend --> App[FastAPI App :8000]
-  App --> PG[(PostgreSQL :5432)]
-  App --> Redis[(Redis :6379)]
-  App --> Prom[Prometheus :9090]
-  Prom --> Grafana[Grafana :3000]
-  Locust[Locust :8089] -. load .-> App
+  browser([Browser :5173]) --> fe[React build<br/>nginx]
+  fe --> proxy[Nginx :8080]
+  proxy --> app[FastAPI ×4 workers]
+  app --> pg[(PostgreSQL)]
+  app --> rd[(Redis)]
+  prom[Prometheus :9090] -->|scrape /metrics| app
+  graf[Grafana :3000] --> prom
+  locust[Locust :8089] -.load.-> proxy
 ```
 
-### Cloud Provider & Service Rationale
+### How the architecture evolved
 
-- **AWS Managed Data Plane (RDS & ElastiCache):** Offloads patching, automated backups, and failover mechanics for stateful tiers while keeping the application tier stateless and horizontally scalable.
-- **Containerized Local Parity + EC2 Auto Scaling Group:** Docker Compose ensures identical local development across all four team members, while EC2 ASG + ALB provides transparent OS-level observability, target-tracking autoscaling, and predictable cost control in AWS.
-- **S3 + CloudFront for Frontend:** Decouples static SPA asset delivery from API compute, reducing backend load and improving global page latency.
-
-### Reliability & Fault-Tolerance Design
-
-- **Multi-AZ Compute:** Stateless FastAPI instances span 2 Availability Zones behind an ALB; ASG health checks automatically replace failed instances.
-- **Health Probes:** `/health` (liveness) and `/ready` (readiness) endpoints govern ALB routing and zero-downtime rolling instance refreshes.
-- **Retry & Timeout Boundaries:** Bounded database connection timeouts with retry backoff and bounded Redis socket timeouts prevent cascading thread exhaustion.
-- **Graceful Redis Fallback:** If Redis becomes unavailable, the API automatically falls back to PostgreSQL in degraded mode—serving requests without user-visible `5xx` errors.
-- **Graceful Shutdown:** `SIGTERM`/`SIGINT` handlers drain in-flight HTTP requests cleanly during scale-in or deployments.
+| # | Decision | Reason |
+| --- | --- | --- |
+| 1 | Docker Compose stack first, AWS second | Everybody could build and test the API, UI and monitoring before spending money. |
+| 2 | EC2 ASG instead of a single VM | Required elasticity, plus self-healing via ALB health checks. |
+| 3 | Redis made optional (fallback to DB) | A cache outage must not take the shop down. |
+| 4 | Cognito groups → role checks in FastAPI | Authorization is enforced on the server for every request. The UI only hides links. |
+| 5 | API moved behind CloudFront under `/api` | The HTTPS site could not call an HTTP-only ALB (browsers block mixed content). One origin also removes CORS and lets us lock the ALB to CloudFront. |
+| 6 | Credentials generated into Secrets Manager | No secret is typed by a person, stored in Git or passed as a Terraform variable. |
+| 7 | Post-confirmation Lambda | New sign-ups are placed in `customer` automatically. Tokens without a group are refused. |
+| 8 | Dev database downsized to single-AZ `db.t3.small` | Idle cost. Prod keeps Multi-AZ (see [Pricing](#pricing)). |
 
 ---
 
 ## Infrastructure as Code
 
-All AWS infrastructure is defined declaratively using modular **Terraform** under `terraform/`:
+All infrastructure is **Terraform**. Nothing is created by hand in the console.
 
 ```text
 terraform/
-├── bootstrap/          # Remote state S3 bucket (versioned/encrypted) & DynamoDB lock table
+├── bootstrap/          # once per account: S3 state bucket (versioned, KMS) + DynamoDB lock table (+ optional GitHub OIDC role)
 ├── modules/
-│   ├── auth/           # AWS Cognito User Pool, App Client, customer & admin groups
-│   ├── networking/     # VPC, public/private subnets across 2 AZs, IGW, NAT, route tables
-│   ├── security/       # Least-privilege Security Groups & IAM instance profiles
-│   ├── compute/        # Launch Template, Application Load Balancer, Auto Scaling Group
-│   ├── database/       # RDS PostgreSQL subnet group & managed instance
-│   ├── cache/          # ElastiCache Redis subnet group & cluster
-│   ├── storage/        # S3 frontend & ops buckets + CloudFront distribution
-│   └── monitoring/     # CloudWatch dashboards, metric alarms & SNS alert topic
+│   ├── networking/     # VPC, public + private subnets in 2-3 AZs, IGW, NAT gateway(s), routes
+│   ├── security/       # security groups: CloudFront → ALB → app → RDS / Redis
+│   ├── registry/       # ECR repository (scan on push, keep last 10 images)
+│   ├── compute/        # ALB + listener rule, launch template (IMDSv2, encrypted EBS), ASG + scaling, instance IAM role, app log group
+│   ├── database/       # RDS PostgreSQL 16, RDS-managed master secret, parameter group, backups
+│   ├── cache/          # ElastiCache Redis 7 (TLS + AUTH), token generated into Secrets Manager
+│   ├── auth/           # Cognito user pool, app client, admin/customer groups, post-confirmation Lambda
+│   ├── frontend/       # S3 + CloudFront (OAC, /api/* → ALB, SPA routing function, security headers)
+│   ├── storage/        # S3 ops bucket (backups, logs) with lifecycle rules
+│   └── monitoring/     # SNS topic, CloudWatch alarms, log metric filters, dashboard
 └── environments/
-    └── dev/            # Dev environment composition & backend configuration
+    ├── dev/            # 2 AZs, 1 NAT, 2-4 × t3.small, single-AZ db.t3.small, 1 Redis node
+    └── prod/           # 3 AZs, 3 NAT, 3-12 × t3.medium, Multi-AZ db.r6g.large, 2 Redis nodes, deletion protection
 ```
 
-### Remote State & Team Workflow
+`dev` and `prod` use the **same modules** with different sizes, so what we test is what production would run.
 
-- **State Locking:** Terraform state is stored remotely in S3 with a DynamoDB lock table (created once via `terraform/bootstrap`) to prevent concurrent state corruption across the team.
-- **Zero Secrets in Git:** `*.tfvars`, `*.tfstate`, `.env`, and `*.pem`/`*.key` files are strictly excluded via `.gitignore`.
+### Deploy (one command)
 
-### AWS Deployment & Update Steps
+Prerequisites: an AWS account with the AWS CLI signed in (`aws configure` or SSO), Terraform ≥ 1.7, Docker, Node.js 22, `jq`.
 
-> **Cost Warning:** Applying Terraform provisions billable AWS resources. Always run `terraform destroy` immediately after testing or demos.
+```bash
+# 1. (optional, recommended for a team) remote state, once per account
+terraform -chdir=terraform/bootstrap init
+terraform -chdir=terraform/bootstrap apply -var state_bucket_name=ccws26-tfstate-<account-id>
+cp terraform/environments/dev/backend.hcl.example terraform/environments/dev/backend.hcl   # fill in the bucket name
 
-1. **Bootstrap remote state (run once per AWS account/region):**
-   ```bash
-   cd terraform/bootstrap
-   terraform init
-   terraform apply
-   ```
-2. **Initialize, validate, plan, and deploy the `dev` stack:**
-   ```bash
-   cd ../environments/dev
-   terraform init
-   terraform validate
-   terraform plan -out=tfplan
-   terraform apply tfplan
-   ```
-3. **Verify live endpoints:**
-   - Check the ALB DNS `/health` and `/ready` endpoints.
-   - Open the CloudFront URL to verify the React storefront and Cognito login flow.
+# 2. settings (nothing secret in here)
+cp terraform/environments/dev/terraform.tfvars.example terraform/environments/dev/terraform.tfvars   # set alert_email
+
+# 3. deploy everything
+scripts/aws-deploy.sh dev        # or: make aws-deploy
+```
+
+`scripts/aws-deploy.sh` runs these steps; all of them are safe to repeat:
+
+1. `terraform init` (S3 remote state if `backend.hcl` exists, otherwise local state).
+2. Creates the ECR repository (`-target=module.registry`).
+3. Builds the API image and pushes it as `:<git-sha>` and `:latest`.
+4. `terraform apply` for everything else (about 15 minutes the first time; RDS and CloudFront are the slow parts).
+5. Builds the React app with the new Cognito IDs and `https://<cloudfront>/api`, uploads it to S3, and invalidates CloudFront.
+6. Starts a rolling instance refresh so the instances run the new image, then waits until `/api/health` answers.
+
+It ends by printing the shop URL. Make yourself an admin with `scripts/make-admin.sh dev you@example.com` after signing up, and confirm the SNS subscription email to receive alarms.
+
+### Update
+
+Run the same command again. Terraform changes only what differs. A new image triggers a rolling refresh with no downtime, and the frontend is re-uploaded.
+
+### Tear down
+
+```bash
+scripts/aws-destroy.sh dev       # or: make aws-destroy
+```
+
+In dev, every resource is set up to delete cleanly so the stack can be re-created right away: buckets and the ECR repository are emptied, the Redis secret is deleted immediately, the RDS secret goes with the instance, and there's no deletion protection. The state bucket from `bootstrap/` is kept; delete it separately at the end of the project.
+
+### How the setup stays reliable
+
+- **No hidden manual steps:** the AMI comes from the AWS SSM parameter for the latest Amazon Linux 2023, all credentials are generated, and bucket names include the account ID so they never clash.
+- **State locking:** S3 + DynamoDB when `backend.hcl` is used, so two team members can't apply at the same time.
+- **CI on every push** (`.github/workflows/`): `terraform fmt -check` and `terraform validate` for dev and prod, a Trivy config scan, ruff + pytest, a Docker build + Trivy image scan (fails on fixable HIGH/CRITICAL), gitleaks and pip-audit.
 
 ---
 
 ## Security
 
-### Authentication & Role-Based Access Control (RBAC)
+### Users and roles
 
-Authentication is managed by **AWS Cognito**, separating users into `customer` and `admin` groups. FastAPI verifies Cognito RS256 JWT tokens against the User Pool JWKS endpoint on every protected route.
+Identity is handled by **Amazon Cognito**; the app never sees or stores passwords. The browser signs in with SRP (the password never leaves the browser) and sends the Cognito **access token** as `Authorization: Bearer …` on every API call.
 
-| Role / Group | Allowed Capabilities | Restricted Capabilities |
+| Role | How someone gets it | Can | Cannot |
+| --- | --- | --- | --- |
+| **Visitor** (no token) | — | Browse and search products, view product details, use the cart | Check out, see orders, anything in `/admin` |
+| **`customer`** | Signs up with email + password, confirms the emailed code. The post-confirmation Lambda adds them to the `customer` group. | Everything a visitor can, plus place orders, see **own** order history and details, view profile | See other people's orders, change products, stock or order status |
+| **`admin`** | An existing user is promoted by someone with AWS access: `scripts/make-admin.sh dev email` (`cognito-idp admin-add-user-to-group`). Never possible through sign-up. | Everything a customer can, plus create/edit/delete products, restock, see **all** orders, change order status, view system status | — |
+
+Password policy: at least 8 characters with upper case, lower case, number and symbol. Accounts are recovered via verified email. Tokens expire after 1 hour, refresh tokens after 30 days.
+
+### How authorization is enforced
+
+Every protected endpoint has a FastAPI dependency that **verifies the token on the server**: RS256 signature against the pool's JWKS, issuer, expiry, `token_use = access` and our app client ID. It then checks the group (`app/auth.py`):
+
+| Endpoint | Visitor | customer | admin |
+| --- | :---: | :---: | :---: |
+| `GET /products`, `GET /products/{id}`, `/health`, `/ready` | ✅ | ✅ | ✅ |
+| `POST /orders`, `GET /orders`, `GET /orders/{id}` (own) | 401 | ✅ | ✅ |
+| `GET /orders/{id}` (someone else's) | 401 | 404 | ✅ |
+| `POST/PUT/DELETE /products…`, `POST /products/{id}/restock` | 401 | 403 | ✅ |
+| `GET /admin/orders`, `PUT /orders/{id}/status` | 401 | 403 | ✅ |
+| `POST /admin/seed` (demo data, disabled in prod) | 401 | 403 | ✅ |
+
+A token **without** a group gets 403. Another user's order returns 404 rather than 403, so order numbers can't be probed. The React route guard (`RequireAuth`) only decides what is shown; the server is the security boundary. These rules are covered by the pytest suite (`app/tests/test_auth.py`, `test_shop.py`).
+
+### Zero trust: every hop is checked
+
+```mermaid
+flowchart LR
+  b[Browser] -->|"HTTPS only<br/>(HTTP → redirect)"| cf[CloudFront]
+  cf -->|"only from CloudFront IP ranges<br/>+ secret X-Origin-Verify header"| alb[ALB]
+  alb -->|"SG: port 8000<br/>from ALB SG only"| ec2[EC2, private subnet<br/>no public IP, no SSH]
+  ec2 -->|"SG: 5432 from app SG only<br/>TLS (sslmode=require)"| rds[(RDS)]
+  ec2 -->|"SG: 6379 from app SG only<br/>TLS + AUTH token"| redis[(Redis)]
+```
+
+- **Network:** application, database and cache run only in private subnets without public IPs. Security groups reference each other, never `0.0.0.0/0`, for every inbound rule. The ALB only admits the AWS-managed CloudFront origin-facing prefix list, and its listener returns 403 unless the secret header is present. Instance egress is limited to 80/443 (packages and AWS APIs via NAT) and to PostgreSQL/Redis inside the VPC.
+- **No standing access:** no SSH keys at all. Operators use SSM Session Manager, which is logged in CloudTrail.
+- **Instance metadata:** IMDSv2 required (hop limit 1).
+- **Encryption:** HTTPS at the edge, TLS to RDS and Redis, encryption at rest for RDS, Redis, EBS, S3 and ECR. The S3 ops bucket denies non-TLS access.
+- **Secrets:** the database master password is generated and stored by RDS in Secrets Manager (`manage_master_user_password`), and can be rotated. The Redis token and the CloudFront origin secret are generated by Terraform. Instances read secrets at boot with their IAM role into a root-only env file. Nothing secret is in Git, the AMI, the launch template or `terraform.tfvars`. Terraform state does hold the Redis token, so state lives in an encrypted, versioned S3 bucket with restricted access.
+- **Browser hardening:** AWS managed security-headers policy (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`). CORS only allows `localhost:5173` for local development.
+- **Supply chain:** image scan on push (ECR) and in CI (Trivy), dependency audit (pip-audit), secret scanning (gitleaks), and a non-root container user.
+
+### IAM policies (least privilege)
+
+| Principal | Allowed actions | Resources |
 | --- | --- | --- |
-| **Unauthenticated** | Browse public product catalog, view product details, health checks | Cart, checkout, order history, admin CRUD |
-| **`customer`** | Browse catalog, manage cart, place orders, view own order history | Create/edit/delete catalog products, view admin analytics |
-| **`admin`** | Full catalog CRUD (create, update, delete products), inventory & platform management | Enforced via Cognito `cognito:groups` JWT claim check |
+| **EC2 instance role** (`sre-<env>-app-role`) | `secretsmanager:GetSecretValue` | Exactly two ARNs: the RDS master secret and the Redis token secret |
+| | `ecr:BatchGetImage`, `GetDownloadUrlForLayer`, `BatchCheckLayerAvailability` | The project's ECR repository only |
+| | `ecr:GetAuthorizationToken` | `*` (this action has no resource scoping) |
+| | `logs:CreateLogStream`, `PutLogEvents` | The app log group only |
+| | AWS managed `AmazonSSMManagedInstanceCore`, `CloudWatchAgentServerPolicy` | Session Manager; agent metrics |
+| **Post-confirmation Lambda role** | `cognito-idp:AdminAddUserToGroup` | User pools in this account and region (the pool ARN can't be referenced, as that would create a dependency cycle) |
+| | `logs:CreateLogStream`, `PutLogEvents` | Its own log group |
+| **CloudFront** (service principal) | `s3:GetObject` | Frontend bucket, only for our distribution's ARN (`AWS:SourceArn` condition) |
+| **GitHub Actions role** (optional, `bootstrap`) | State bucket read/write, lock table | Assumable only by this repository via OIDC (no long-lived keys) |
 
-### Infrastructure Security Controls
-
-- **Network Isolation:** EC2 application instances, RDS PostgreSQL, and ElastiCache Redis reside exclusively in **private subnets**; only the ALB and CloudFront accept public ingress.
-- **Least-Privilege Security Groups:** Strict security-group chaining (`ALB -> EC2 -> RDS/Redis`) with no `0.0.0.0/0` access to databases or cache.
-- **IAM & Instance Hardening:** Scoped IAM instance profiles (CloudWatch + S3 ops access only), IMDSv2 enforced on EC2, and no long-lived AWS keys stored in the repository.
-- **Encryption:** TLS/HTTPS in transit via CloudFront/ALB, and encryption at rest enabled for S3, EBS, RDS, and ElastiCache.
+**Known limitations:** CloudFront reaches the ALB over HTTP inside AWS, because the project has no custom domain for an ACM certificate. The ALB is closed to everyone except CloudFront plus the secret header, but with a domain we would add an HTTPS listener. There is no AWS WAF yet; it would add about $5/month plus usage.
 
 ---
 
 ## Monitoring
 
-### Metrics, Logs & Alerts
+### What we observe
 
-- **Application Metrics (`/metrics`):** Request volume, HTTP status codes, `5xx` error rate, P50/P95/P99 request latency histograms, DB/Redis availability gauges, cache hit/miss ratio, and in-flight requests.
-- **Structured Logging:** JSON-formatted application logs with per-request correlation IDs for rapid incident tracing.
-- **Local Observability (`monitoring/`):** Prometheus scrape configuration, alert rules, and pre-provisioned Grafana dashboards.
-- **AWS Observability:** CloudWatch dashboards and alarms (EC2 CPU, ALB `5xx` rate, ALB target latency, unhealthy host count, RDS CPU/storage/connections) wired to an **SNS alert topic** for real-time email notifications.
-
-### SLOs, SLIs & Error Budgets
-
-| SLI | SLO | Target |
+| Layer | Signals | Where |
 | --- | --- | --- |
-| **Availability** | Monthly uptime | `99.9%` (~43.2 min/month error budget) |
-| **Request Latency** | Requests served under `500 ms` | `99%` |
-| **HTTP 5xx Error Rate** | `5xx` responses / total requests | `< 1%` |
+| Edge / load balancer | Requests per minute, target 5xx, target response time, healthy/unhealthy hosts | CloudWatch `AWS/ApplicationELB` |
+| Application | **P50/P95/P99 latency**, 5xx count, Redis degraded events: CloudWatch metric filters on the JSON request logs (namespace `sre-<env>/App`) | CloudWatch Logs → metrics |
+| Compute | CPU (EC2), memory and disk used (CloudWatch agent), in-service vs. desired instances (ASG) | `AWS/EC2`, `CWAgent`, `AWS/AutoScaling` |
+| Data | RDS CPU, connections, free storage; Redis CPU, freeable memory | `AWS/RDS`, `AWS/ElastiCache` |
+| Logs | One JSON line per request: `timestamp`, `level`, `request_id`, `method`, `path`, `route`, `status`, `duration_ms`. Boot logs of every instance. 14-day retention in dev, 90 in prod. | Log group `/aws/ec2/sre-<env>-app` |
+| Sign-ups | Post-confirmation Lambda logs | `/aws/lambda/ccws26-<env>-post-confirmation` |
 
-> *Note: These values define our target SLOs. Measured results from live AWS load tests are recorded in the Scalability & Load Testing section.*
+All of this is on one **CloudWatch dashboard** (`sre-<env>-dashboard`, Terraform `monitoring` module) with six panels: request rate, latency percentiles, errors, scaling, CPU and memory/connections.
 
-### Incident Response Workflow
+Every response carries an `X-Request-ID` header (generated, or taken from the client), and the same ID is in every log line. A user's error report can be traced to the exact request.
 
-```mermaid
-flowchart TD
-  A[Detect: CloudWatch / Prometheus Alert] --> B[Triage & Acknowledge]
-  B --> C[Investigate: Logs & Metrics]
-  C --> D{Root Cause Identified?}
-  D -- No --> C
-  D -- Yes --> E[Mitigate / Recover]
-  E --> F[Verify Health & SLOs]
-  F --> G[Postmortem & Prevention]
+**Useful Logs Insights queries** (log group `/aws/ec2/sre-dev-app`):
+
+```sql
+-- slowest endpoints in the last hour
+filter message = "http.request.end" | stats avg(duration_ms), pct(duration_ms, 95) as p95, count() by route | sort p95 desc
+
+-- all server errors with their request id
+filter message = "http.request.end" and status >= 500 | fields @timestamp, request_id, method, path, status
+
+-- follow one request
+filter request_id = "<id from the X-Request-ID header>"
 ```
 
-**Simulated Failure Scenarios (`scripts/`):**
-1. Redis cache outage (verifies graceful fallback to PostgreSQL with zero `5xx` errors).
-2. High CPU / traffic spike (verifies CloudWatch alarm + ASG scale-out).
-3. Unhealthy backend instance (verifies ALB deregistration + ASG automatic replacement).
-4. Elevated latency / slow DB queries (verifies P95/P99 alert firing).
+### Alerts (CloudWatch alarm → SNS → email)
+
+| Alarm | Condition |
+| --- | --- |
+| `app-p95-latency` | P95 API latency > 500 ms for 3 minutes (our SLO; also sends OK when it recovers) |
+| `alb-5xx-rate` | > 20 target 5xx responses per minute |
+| `alb-high-latency` | Average target response time > 1 s |
+| `alb-unhealthy-targets` | Any unhealthy target |
+| `ec2-cpu-high` | ASG average CPU > 75 % |
+| `rds-cpu-high` / `rds-connections-high` / `rds-storage-low` | CPU > 80 %, > 150 connections, free storage below threshold |
+| `redis-cpu-high` / `redis-memory-low` | CPU > 80 %, freeable memory below threshold |
+
+**Locally**, Prometheus scrapes `/metrics` (request counters and latency histograms labelled by route template, in-flight requests, DB/Redis availability, cache hits/misses). Grafana has a pre-provisioned dashboard, and the alert rules in `monitoring/prometheus/alert_rules.yml` cover P95 latency, 5xx rate, DB down, Redis down, in-flight overload and app down.
+
+### SLOs
+
+| SLI | Target |
+| --- | --- |
+| Availability (non-5xx responses) | 99.9 % per month (≈ 43 min error budget) |
+| Latency | 95 % of API requests < 500 ms |
+| Error rate | < 1 % 5xx |
+
+### Incident drills
+
+`scripts/incident-sim.sh` and the app's fault-injection flags (`INJECT_LATENCY_MS`, `INJECT_FAILURE_RATE`, `HIGH_CPU_LOAD`) reproduce:
+
+1. **Redis outage:** requests keep working through PostgreSQL, and `CacheDegradedEvents` rises.
+2. **CPU spike:** `ec2-cpu-high` fires and the ASG scales out.
+3. **Unhealthy instance:** the ALB deregisters it and the ASG replaces it.
+4. **Slow database:** `app-p95-latency` fires.
+
+The response steps are in `docs/RUNBOOK.md` and `docs/INCIDENT_RESPONSE.md`, and the drill catalogue is in `incidents/INCIDENT_CATALOG.md`.
 
 ---
 
 ## User Experience
 
-The frontend (`frontend/`) is a responsive **React + Vite + Tailwind CSS** Single Page Application served globally via **S3 + CloudFront**, providing two role-tailored interfaces:
+There are two interfaces in one React single-page app, served from the same CloudFront domain:
 
-- **Customer Storefront:**
-  - Clean product catalog with category filtering, search, and pagination.
-  - Product detail views, interactive shopping cart, and streamlined checkout flow.
-  - Seamless AWS Cognito sign-up, login, and session handling.
-- **Admin Management Portal:**
-  - Role-gated dashboard accessible only to Cognito `admin` users.
-  - Full product lifecycle controls (create, edit, restock, delete) with instant UI feedback.
-  - Live system status visibility reflecting API health.
+- **Storefront** (`/`): home page with categories, catalogue with category filter, search and sorting, product pages, cart, checkout, order confirmation, order history, profile, and sign-up/sign-in/password-reset pages.
+- **Admin portal** (`/admin`): its own layout without the shop navigation. It has a dashboard (product and order counts, low stock, revenue), product management (search, add, edit, delete), inventory/restock, order management with status changes, and a system status page that shows the live `/health` and `/ready` results.
+
+### Decisions
+
+| Decision | Why |
+| --- | --- |
+| **React + Tailwind CSS**, one consistent design system (brand colour, cards, buttons, form styles in `utils/formStyles.js`) | A common, well-documented stack. Utility classes keep spacing, colours and states consistent across more than 20 pages. |
+| **Static hosting on S3 + CloudFront** | Fast from anywhere, no servers to scale for the UI, and HTTPS by default. |
+| **One app, two layouts** instead of two deployments | One login and one build. Admins switch with a link, and the admin area is guarded by role. |
+| **No account needed to browse** | Visitors see products immediately. Sign-in is asked for only at checkout, after which the user returns to where they were. |
+| **Short sign-up** | Email, password and a 6-digit code. The password rules are shown next to the field and match the Cognito policy. |
+| **Clear feedback** | Stock badges ("Only 12 left", "Out of stock"), price summary with free-shipping threshold, inline form errors, loading and empty states, an explicit "Access denied" page. |
+| **Responsive and accessible** | Mobile navigation with a menu button, labelled form fields, `aria-live` loading messages, keyboard-usable controls. |
+| **Server is the source of truth** | Prices, stock and totals are recalculated by the API, so a tampered cart can't change what an order costs. |
+
+### Screenshots
+
+> These screenshots come from the app in local demo mode (`docker compose up`, demo accounts). Replace them with screenshots of the AWS deployment once it has run.
+
+| Storefront | Catalogue | Product |
+| --- | --- | --- |
+| ![Home](docs/screenshots/storefront-home.png) | ![Catalogue](docs/screenshots/storefront-catalog.png) | ![Product](docs/screenshots/storefront-product.png) |
+
+| Sign up | Checkout | Order confirmation |
+| --- | --- | --- |
+| ![Sign up](docs/screenshots/sign-up.png) | ![Checkout](docs/screenshots/checkout.png) | ![Order confirmation](docs/screenshots/order-confirmation.png) |
+
+| Admin dashboard | Admin products | Admin orders |
+| --- | --- | --- |
+| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Admin products](docs/screenshots/admin-products.png) | ![Admin orders](docs/screenshots/admin-orders.png) |
+
+| Customer opens `/admin` | Mobile |
+| --- | --- |
+| ![Access denied](docs/screenshots/admin-access-denied.png) | <img src="docs/screenshots/mobile-home.png" alt="Mobile" width="260"> |
+
+More screenshots are in `docs/screenshots/`: cart, order history, inventory, product form.
 
 ---
 
 ## Scalability & Load Testing
 
-### Scalability & Performance Architecture
+### How the system scales
 
-- **Horizontal Compute Scaling:** ALB distributes traffic across EC2 instances in an Auto Scaling Group configured with CPU target-tracking (`~60%` target utilization) and rolling instance refresh (`min_healthy_percentage = 50%`).
-- **Caching & Query Optimization:** Redis caches high-read product listing and detail endpoints (configurable TTL), backed by PostgreSQL indexes on `category` and `name` plus SQLAlchemy connection pooling.
-- **Pagination:** Bounded page sizes prevent unbounded memory growth under heavy catalog reads.
+| Layer | Mechanism |
+| --- | --- |
+| Static content | CloudFront edge cache, so page assets never reach our servers |
+| API | **Auto Scaling Group with target tracking on 60 % average CPU**: min 2, max 4 in dev; min 3, max 12 in prod (prod also tracks ALB requests per target). Instances are stateless, so any instance can serve any user. |
+| Reads | Redis caches product lists and details (30 s TTL); writes invalidate the affected keys |
+| Database | Indexes on name/category, connection pooling. 4 workers × 5 connections per instance = 20, so 4 instances stay well under the `db.t3.small` connection limit. |
+| Payloads | Pagination (max 100 items), gzip at CloudFront |
 
-### Locust Load Testing (`load-testing/`)
+The ASG publishes group metrics (`GroupInServiceInstances`, `GroupDesiredCapacity`), so every scaling action shows on the dashboard next to latency and CPU.
 
-Locust profiles simulate concurrent customer browsing, product detail lookups, and checkout flows against the live ALB endpoint to validate latency targets and Auto Scaling behavior.
+### Test setup
 
-| Test Run | Virtual Users | Spawn Rate | Throughput (RPS) | P50 Latency | P95 Latency | P99 Latency | Error Rate | ASG Instances (Start -> Peak) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Baseline** | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| **Peak Load** | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| **Redis Degraded** | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+`load-testing/locustfile.py` simulates real shoppers. Each simulated user waits 1-3 s between actions and follows this weighted mix:
+
+| Task | Weight | Request |
+| --- | --- | --- |
+| Browse catalogue pages | 6 | `GET /products?page=…` |
+| Open a product | 4 | `GET /products/{id}` |
+| Search | 2 | `GET /products?search=…` |
+| **Check out** (signed in with a real Cognito token) | 1 | `POST /orders` + `GET /orders` |
+
+The test goes through CloudFront, just like real users:
+
+```bash
+cd terraform/environments/dev
+export COGNITO_REGION=eu-central-1
+export COGNITO_CLIENT_ID=$(terraform output -raw cognito_user_pool_client_id)
+export LOADTEST_USERNAME=loadtest@example.com LOADTEST_PASSWORD='…'   # a confirmed customer account
+HOST=$(terraform output -raw api_base_url); cd ../../..
+
+scripts/load-test.sh 50  5 10m "$HOST"     # 1. baseline
+scripts/load-test.sh 400 10 15m "$HOST"    # 2. ramp-up until the ASG scales out
+# 3. Redis degraded: run the baseline while the Redis node reboots (ElastiCache console → Reboot)
+```
+
+Each run writes `load-testing/results/loadtest_<time>_stats.csv` and an HTML report with response-time and users-over-time charts.
+
+### Results
+
+> **To be filled in from the AWS runs.** For each run, record the Locust numbers and the CloudWatch dashboard over the same time window, and save the HTML report and a dashboard screenshot to `load-testing/results/` and `docs/screenshots/`.
+
+| Run | Users (spawn/s) | Duration | Requests/s | P50 | P95 | P99 | Errors | Instances (start → peak) | Time to scale out |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 50 (5) | 10 min | | | | | | 2 → | |
+| Ramp-up | 400 (10) | 15 min | | | | | | 2 → | |
+| Redis degraded | 50 (5) | 10 min | | | | | | | |
+
+What to describe below the table: when CPU crossed 60 %, when the new instance became healthy, how P95 changed before and after, and whether users saw any errors during scale-out and scale-in.
 
 ---
 
 ## Pricing
 
-To ensure FinOps accountability, infrastructure costs are modeled across an idle baseline and three active user-traffic tiers using the AWS Pricing Calculator (Region: `eu-central-1`), including **Price-per-User** calculations.
+All prices are on-demand list prices for **eu-central-1 (Frankfurt)** in USD, without Free Tier credits or tax. The calculation lives in `pricing/cost_model.py`; change the assumptions there and run `make pricing` to regenerate the tables.
 
-| Scenario | Monthly Active Users (MAU) | Compute / Data Tier Sizing | Estimated Monthly Cost (USD) | Price per User (USD) |
-| --- | --- | --- | --- | --- |
-| **Idle Baseline** | `0` (Dev running) | 1–2x `t3.small`, `db.t3.micro`, `cache.t3.micro`, ALB, NAT, S3 | _TBD (fill from AWS Calculator)_ | — |
-| **Small Workload** | `1,000` | 2x `t3.small` ASG, `db.t3.small`, `cache.t3.micro`, CloudFront | _TBD_ | _TBD_ |
-| **Medium Workload** | `10,000` | 2–4x `t3.medium` ASG, `db.t3.medium` Multi-AZ, `cache.t3.small` | _TBD_ | _TBD_ |
-| **High Workload** | `50,000` | 4–8x `t3.medium` ASG, `db.r6g.large` Multi-AZ, `cache.r6g.large` | _TBD_ | _TBD_ |
+**Workload assumptions:** each monthly active user (MAU) visits 15 times a month and makes 25 API calls per visit (≈ 375 calls per MAU). API responses are about 5 KB, and about 0.3 MB of static files per visit (mostly cached by the browser). Peak traffic is 10 × the average.
 
-**Cost Optimization Practices:**
-- Tear down `terraform/environments/dev` outside active testing and demo windows (`terraform destroy`).
-- Offload static frontend traffic to S3 + CloudFront and hot API reads to Redis to minimize EC2 and RDS scaling costs.
-- Use S3 lifecycle rules for operational logs and backups.
+### Scenarios
+
+| Scenario | MAU | API calls / month | Avg / peak req/s | Monthly cost | Cost per user |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle (dev stack, no users) | 0 | 0 | 0.0 / 0 | **$167.62** | n/a |
+| Small - 1,000 MAU | 1,000 | 375,000 | 0.1 / 1 | **$167.78** | $0.17 |
+| Medium - 10,000 MAU | 10,000 | 3,750,000 | 1.4 / 14 | **$307.05** | $0.03 |
+| Large - 50,000 MAU (prod config) | 50,000 | 18,750,000 | 7.1 / 71 | **$1,706.66** | $0.03 |
+| Large - 50,000 MAU (right-sized) | 50,000 | 18,750,000 | 7.1 / 71 | **$647.76** | $0.01 |
+
+| Cost item | Idle | Small 1k | Medium 10k | Large 50k (prod) | Large 50k (right-sized) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EC2 instances | $35.04 | $35.04 | $52.56 | $140.16 | $70.08 |
+| EBS volumes (20 GB each) | $3.81 | $3.81 | $5.71 | $7.62 | $7.62 |
+| RDS PostgreSQL | $37.31 | $37.31 | $74.62 | $426.64 | $149.24 |
+| ElastiCache Redis | $13.87 | $13.87 | $52.56 | $338.72 | $52.56 |
+| Application Load Balancer | $20.29 | $20.29 | $20.29 | $20.46 | $20.46 |
+| NAT gateway(s) | $38.48 | $38.49 | $76.82 | $115.50 | $77.55 |
+| Public IPv4 addresses | $10.95 | $10.95 | $14.60 | $21.90 | $14.60 |
+| CloudFront | $0.00 | $0.00 | $0.00 | $19.50 | $19.50 |
+| Cognito | $0.00 | $0.00 | $0.00 | $600.00 | $220.00 |
+| CloudWatch (logs, metrics, alarms, dashboard) | $6.80 | $6.94 | $8.82 | $15.09 | $15.09 |
+| Secrets Manager, ECR, S3 | $1.07 | $1.07 | $1.07 | $1.07 | $1.07 |
+| **Total** | **$167.62** | **$167.78** | **$307.05** | **$1,706.66** | **$647.76** |
+
+| Scenario | Infrastructure assumed |
+| --- | --- |
+| Idle / Small | The `dev` environment as deployed: 2 × t3.small, single-AZ db.t3.small (50 GB), 1 × cache.t3.micro, 1 NAT, ALB in 2 AZs |
+| Medium | On average 3 × t3.small (2 at night, 4 at peak), **Multi-AZ** db.t3.small, 2 × cache.t4g.small, 2 NATs |
+| Large (prod config) | The `prod` environment: on average 4 × t3.medium, Multi-AZ db.r6g.large (100 GB), 2 × cache.r6g.large, 3 NATs, 3 AZs |
+| Large (right-sized) | Same traffic, sized to the load: 4 × t3.small, Multi-AZ db.t3.medium, 2 × cache.t4g.small, 2 NATs, Cognito **Lite** tier |
+
+### What the numbers show
+
+- **Idle is about $168/month, and almost all of it is fixed:** NAT gateway ($38), RDS ($37), EC2 minimum of 2 ($35), ALB ($20), public IPv4 ($11), Redis ($14). These run whether or not anybody shops, so the first 1,000 users cost almost nothing extra and the price per user is high ($0.17).
+- **The price per user falls fast with traffic:** from $0.17 at 1k to $0.03 at 10k MAU. The fixed base is shared by more users, and usage-based parts stay cheap: CloudFront is in its free tier (1 TB, 10 M requests) up to tens of thousands of users, and ALB capacity units are tiny because CloudFront reuses connections.
+- **High availability costs about double for the data tier.** Moving from 1k to 10k doubles RDS (Multi-AZ) and NAT (one per AZ). That is the price of surviving the loss of an availability zone.
+- **At 50k MAU, Cognito is the biggest line ($600).** The first 10,000 MAU are free, then the default Essentials tier charges $0.015/MAU. Our sign-in only needs features of the cheaper Lite tier ($0.0055/MAU), which brings this to $220.
+- **The prod configuration is over-sized for 50k users:** 7 req/s on average is little load. Right-sizing the database and cache cuts the bill from about $1,700 to about $650 ($0.01 per user). We would start with the right-sized setup and scale up when the dashboard shows the need; the alarms tell us when.
+- **Not included:** Free Tier credits, data transfer for very large product images, email (Cognito sends verification mails itself up to its daily quota), WAF, and Reserved Instances/Savings Plans, which would cut EC2/RDS/Redis by about 30-40 % for a 1-year commitment.
+
+**Cost controls in place:** `aws-destroy.sh` outside demo windows (an idle dev stack costs about $5.50 per day), a single NAT and single-AZ database in dev, ECR keeps only 10 images, and S3 lifecycle rules for backups and logs.
+
+**Price sources** (checked December 2026): EC2 t3: doit.com eu-central-1 tables · RDS PostgreSQL: sparecores.com (db.t3.small/medium, db.r6g.large) · NAT gateway $0.052/h + $0.052/GB: costfluent.com, projecthelena.com · ALB $0.027/h: cloudburn.io; $0.008/LCU-h: AWS ELB pricing page · Redis cache.t4g.small $0.036/h: upstash.com · Cognito: AWS Cognito pricing page (10k MAU free; Essentials $0.015, Lite $0.0055). Items marked *est.* in `pricing/cost_model.py` (EBS, RDS storage, cache.t3.micro, cache.r6g.large, CloudFront overage, log ingestion) are us-east-1 prices scaled to Frankfurt. Check them in the [AWS Pricing Calculator](https://calculator.aws) before quoting them.
 
 ---
 
-## Local Setup & Testing
+## Local setup & tests
 
-**Prerequisite:** Docker Desktop (or Docker Engine with Compose). Run these in the project folder:
+**Prerequisite:** Docker Desktop (or Docker Engine with Compose).
 
 ```bash
 docker compose up --build
 ```
 
-Then open **http://localhost:5173**.
+Open **http://localhost:5173**. Demo logins only work locally (`DEV_AUTH`; the API ignores them as soon as Cognito is configured or `ENVIRONMENT` is not `local`):
 
-| Demo account | Password | Role |
+| Account | Password | Role |
 | --- | --- | --- |
 | admin@example.com | Admin@1234 | admin |
 | demo@example.com | Demo@1234 | customer |
 
-The demo login works only on your own computer (`DEV_AUTH`, see `docs/BACKEND-INTEGRATION.md`).
-
 | Service | Address |
 | --- | --- |
 | Shop | http://localhost:5173 |
-| API | http://localhost:8080 (`/health`, `/products`) |
-| API docs | http://localhost:8080/docs |
-| Prometheus / Grafana | http://localhost:9090 / http://localhost:3000 |
+| API (through Nginx) | http://localhost:8080 (`/health`, `/products`, `/docs`) |
+| Prometheus / Grafana | http://localhost:9090 / http://localhost:3000 (admin/admin) |
+| Locust | `docker compose --profile loadtest up locust` → http://localhost:8089 |
 
-### Frontend with live reload (needs Node.js 22)
+Frontend with live reload (Node.js 22):
 
 ```bash
 docker compose up --build -d nginx   # backend only
-cd frontend
-cp .env.example .env                 # if you have no .env yet
-npm install
-npm run dev
+cd frontend && cp .env.example .env && npm install && npm run dev
 ```
 
-### Tests
+Tests and linting:
 
 ```bash
-pip install -r app/requirements.txt
-pytest                               # from the project folder; no database needed
+pip install -r app/requirements.txt ruff
+ruff check app && ruff format --check app
+pytest                                # 40 tests, no database needed (SQLite)
+cd frontend && npm run lint && npm run build
 ```
 
----
-
-## Cleanup Steps
+## Cleanup
 
 ```bash
-# Stop local Docker stack and remove volumes
-docker compose down -v
-
-# Destroy AWS dev environment to prevent ongoing billing
-cd terraform/environments/dev
-terraform destroy
-
-# (Optional) Destroy remote state bootstrap resources only when the project is completely finished
-cd ../bootstrap
-terraform destroy
+docker compose down -v               # local stack and volumes
+scripts/aws-destroy.sh dev           # all AWS resources of the dev environment
+terraform -chdir=terraform/bootstrap destroy   # only at the very end: the remote state bucket and lock table
 ```
 
----
-
-## Repository Structure
+## Repository structure
 
 ```text
-Cloud-Computing/
-├── .github/workflows/     # CI/CD workflows (lint, pytest, terraform fmt/validate)
-├── app/                   # FastAPI backend, Cognito JWT RBAC, Dockerfile & tests/
-├── frontend/              # React + Vite + Tailwind CSS (Customer Storefront & Admin Portal)
-├── monitoring/
-│   ├── prometheus/        # Prometheus scrape configs & alert rules
-│   └── grafana/           # Provisioned Grafana dashboards & datasources
-├── load-testing/          # Locust load-testing profiles & latency reports
-├── scripts/               # Incident simulation & automation helper scripts
-├── docs/screenshots/      # Live AWS UI, Grafana, CloudWatch & Locust evidence
-├── terraform/
-│   ├── bootstrap/         # S3 remote state bucket & DynamoDB lock table
-│   ├── environments/dev/  # Dev stack composition
-│   └── modules/           # auth, cache, compute, database, monitoring, networking, security, storage
-├── .env.example           # Template environment variables (no real secrets)
-├── .gitignore
-├── LICENSE                # MIT License
-└── README.md
+├── app/                     FastAPI backend (auth, routes, cache, metrics, logging) + Dockerfile + tests/
+├── frontend/                React storefront + admin portal (Vite, Tailwind), docs/API-CONTRACT.md
+├── terraform/               bootstrap/, modules/ (10), environments/dev|prod
+├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, load-test.sh, incident and ops helpers
+├── load-testing/            locustfile.py, results/
+├── monitoring/              Prometheus config + alert rules, Grafana provisioning, CloudWatch agent config
+├── pricing/                 cost_model.py (generates the Pricing tables)
+├── docs/                    RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
+├── incidents/               incident drill catalogue
+├── nginx/                   local reverse proxy
+├── .github/workflows/       CI: lint + tests, Terraform validate + scan, Docker build + scan, secret + dependency scan
+├── docker-compose.yml       local stack
+└── Makefile                 shortcuts (make help)
 ```
-
----

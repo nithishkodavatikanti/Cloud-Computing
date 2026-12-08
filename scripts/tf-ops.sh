@@ -16,7 +16,8 @@ cd "$ENV_DIR"
 case "$ACTION" in
   init)
     if [ -f backend.hcl ]; then log "using backend.hcl"; terraform init -backend-config=backend.hcl
-    else warn "backend.hcl not found; running init with local backend"; terraform init; fi ;;
+    else warn "backend.hcl not found; using local state"
+         printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf; terraform init; fi ;;
   validate) terraform init -backend=false >/dev/null 2>&1 || true; terraform validate ;;
   plan)     terraform plan -out=tfplan ;;
   apply)    confirm "Apply Terraform changes to [$ENV]?"

@@ -9,34 +9,9 @@ resource "aws_db_subnet_group" "this" {
   tags        = merge(var.tags, { Name = "${var.name_prefix}-db-subnet-group" })
 }
 
-# Random password stored in Secrets Manager; the value never appears in state
-# file contents as plaintext (the secret ARN is referenced, not the password).
-resource "random_password" "db" {
-  length           = 24
-  special          = true
-  override_special = "!#$%&*()-_=+[]{}:?"
-}
-
-resource "aws_secretsmanager_secret" "db" {
-  name                    = "${var.name_prefix}/db/master"
-  description             = "Master credentials for ${var.name_prefix} RDS PostgreSQL"
-  kms_key_id              = var.kms_key_id
-  recovery_window_in_days = var.secret_recovery_days
-  tags                    = merge(var.tags, { Name = "${var.name_prefix}-db-secret" })
-}
-
-resource "aws_secretsmanager_secret_version" "db" {
-  secret_id = aws_secretsmanager_secret.db.id
-  secret_string = jsonencode({
-    username = var.username
-    password = random_password.db.result
-    engine   = "postgres"
-    host     = aws_db_instance.this.address
-    port     = aws_db_instance.this.port
-    dbname   = var.db_name
-  })
-  depends_on = [aws_db_instance.this]
-}
+# The master password is generated and stored by RDS itself in AWS Secrets
+# Manager (manage_master_user_password). It never appears in Terraform code,
+# variables or state, and RDS can rotate it. The app instances read it at boot.
 
 resource "aws_db_parameter_group" "this" {
   name   = "${var.name_prefix}-pg"
@@ -58,6 +33,7 @@ resource "aws_db_instance" "this" {
   identifier                            = "${var.name_prefix}-pg"
   engine                                = "postgres"
   engine_version                        = var.engine_version
+  auto_minor_version_upgrade            = true
   instance_class                        = var.instance_class
   allocated_storage                     = var.allocated_storage
   max_allocated_storage                 = var.max_allocated_storage
@@ -66,7 +42,8 @@ resource "aws_db_instance" "this" {
   kms_key_id                            = var.kms_key_id
   db_name                               = var.db_name
   username                              = var.username
-  password                              = random_password.db.result
+  manage_master_user_password           = true
+  master_user_secret_kms_key_id         = var.kms_key_id
   db_subnet_group_name                  = aws_db_subnet_group.this.name
   parameter_group_name                  = aws_db_parameter_group.this.name
   vpc_security_group_ids                = [var.db_sg_id]
@@ -85,6 +62,11 @@ resource "aws_db_instance" "this" {
   monitoring_role_arn                   = var.enhanced_monitoring ? aws_iam_role.enhanced[0].arn : null
   enabled_cloudwatch_logs_exports       = ["postgresql", "upgrade"]
   tags                                  = merge(var.tags, { Name = "${var.name_prefix}-pg" })
+
+  lifecycle {
+    # The snapshot name contains timestamp(); ignore it so plans stay clean.
+    ignore_changes = [final_snapshot_identifier]
+  }
 }
 
 resource "aws_iam_role" "enhanced" {

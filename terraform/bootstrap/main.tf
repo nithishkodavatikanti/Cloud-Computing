@@ -69,19 +69,23 @@ resource "aws_dynamodb_table" "tf_lock" {
 # ---------------------------------------------------------------------------
 # GitHub OIDC -> AWS IAM role for CI/CD
 # ---------------------------------------------------------------------------
+# Optional (enable_github_oidc = true): no workflow in this repo deploys yet,
+# and an account can only have one GitHub OIDC provider.
 resource "aws_iam_openid_connect_provider" "github" {
+  count           = var.enable_github_oidc ? 1 : 0
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
   thumbprint_list = ["6938fd4ed98bb7232700ba4b79d102841c2b9942"] # GitHub OIDC thumbprint
 }
 
 data "aws_iam_policy_document" "github_assume" {
+  count = var.enable_github_oidc ? 1 : 0
   statement {
     effect  = "Allow"
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [aws_iam_openid_connect_provider.github[0].arn]
     }
     condition {
       test     = "StringEquals"
@@ -97,8 +101,9 @@ data "aws_iam_policy_document" "github_assume" {
 }
 
 resource "aws_iam_role" "github_actions" {
+  count              = var.enable_github_oidc ? 1 : 0
   name               = "github-actions-sre-platform"
-  assume_role_policy = data.aws_iam_policy_document.github_assume.json
+  assume_role_policy = data.aws_iam_policy_document.github_assume[0].json
 }
 
 # Least-privilege-ish policy scoped to the resources this project manages.
@@ -128,7 +133,8 @@ data "aws_iam_policy_document" "github_actions_perms" {
 }
 
 resource "aws_iam_role_policy" "github_actions" {
+  count  = var.enable_github_oidc ? 1 : 0
   name   = "github-actions-sre-platform-policy"
-  role   = aws_iam_role.github_actions.id
+  role   = aws_iam_role.github_actions[0].id
   policy = data.aws_iam_policy_document.github_actions_perms.json
 }

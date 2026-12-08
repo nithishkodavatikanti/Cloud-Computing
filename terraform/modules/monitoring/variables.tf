@@ -10,15 +10,18 @@ variable "alert_email" {
   nullable = true
   default  = null
 }
-variable "log_retention_days" {
-  type    = number
-  default = 30
-}
 variable "asg_name" { type = string }
 variable "alb_arn_suffix" { type = string }
 variable "target_group_arn_suffix" { type = string }
 variable "db_identifier" { type = string }
-variable "redis_cluster_id" { type = string }
+variable "redis_node_id" {
+  type        = string
+  description = "ElastiCache node id (CacheClusterId dimension), e.g. <replication-group>-001."
+}
+variable "app_log_group_name" {
+  type        = string
+  description = "CloudWatch log group with the API's JSON request logs."
+}
 variable "cpu_high_threshold" {
   type    = number
   default = 75

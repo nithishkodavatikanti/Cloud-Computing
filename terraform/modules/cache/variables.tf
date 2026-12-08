@@ -17,10 +17,10 @@ variable "snapshot_retention_days" {
   type    = number
   default = 7
 }
-variable "auth_token" {
-  type        = string
-  sensitive   = true
-  description = "AUTH token; fetch from Secrets Manager and pass as a sensitive variable."
+variable "secret_recovery_days" {
+  type        = number
+  default     = 7
+  description = "0 = delete the secret immediately on destroy, so the stack can be re-created right away."
 }
 variable "tags" {
   type    = map(string)

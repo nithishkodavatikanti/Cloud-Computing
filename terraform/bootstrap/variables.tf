@@ -1,7 +1,7 @@
 variable "region" {
   type        = string
   description = "AWS region for bootstrap resources."
-  default     = "us-east-1"
+  default     = "eu-central-1"
 }
 
 variable "state_bucket_name" {
@@ -15,7 +15,14 @@ variable "lock_table_name" {
   default     = "sre-platform-tf-locks"
 }
 
+variable "enable_github_oidc" {
+  type        = bool
+  default     = false
+  description = "Create a GitHub Actions OIDC provider + role (for a future CI deploy workflow)."
+}
+
 variable "github_repo" {
   type        = string
+  default     = "nithishkodavatikanti/Cloud-Computing"
   description = "GitHub repository in org/name form allowed to assume the OIDC role."
 }

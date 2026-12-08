@@ -20,7 +20,7 @@ Base URL: `VITE_API_URL` (no trailing slash). All bodies are JSON (`Content-Type
 | Access | Rule |
 |---|---|
 | Public (no token) | `GET /products`, `GET /products/{id}`, `GET /health`, `GET /ready` |
-| Logged in (any group) | `POST /orders`, `GET /orders`, `GET /orders/{id}` (own orders only) |
+| `customer` or `admin` group | `POST /orders`, `GET /orders`, `GET /orders/{id}` (own orders only) |
 | `admin` group only | product create/update/delete/restock, `GET /admin/orders`, `PUT /orders/{id}/status`, and `GET /orders/{id}` for any order |
 
 Errors: use normal HTTP codes. The frontend reads only the code: `401` not logged in / bad token,
