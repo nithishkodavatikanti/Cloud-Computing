@@ -117,7 +117,12 @@ services:
     image: locustio/locust:2.32.0
     profiles: ["loadtest"]
     volumes:
-      - ./load-testing/locustfile.py:/mnt/locust/locustfile.py:ro
+      - ./load-testing:/mnt/locust
+    environment:
+      COGNITO_REGION: ${COGNITO_REGION:-}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
+      LOADTEST_USERNAME: ${LOADTEST_USERNAME:-}
+      LOADTEST_PASSWORD: ${LOADTEST_PASSWORD:-}
     ports:
       - "8089:8089"
     command: ["-f", "/mnt/locust/locustfile.py", "--host", "http://nginx:80"]

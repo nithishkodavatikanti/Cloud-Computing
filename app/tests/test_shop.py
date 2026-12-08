@@ -146,10 +146,15 @@ def test_order_visibility_and_status(client, login):
     assert client.put("/orders/nope/status", json={"status": "Shipped"}).status_code == 404
 
 
-def test_user_without_group_can_order(client, login):
-    login("new-user")
-    assert order(client, (1, 1)).status_code == 201
+def test_user_without_group_is_refused(client, login):
+    # Sign-ups get the "customer" group from the Cognito post-confirmation Lambda;
+    # a token without any group must not be able to order.
+    login("no-group-user")
+    assert order(client, (1, 1)).status_code == 403
+    assert client.get("/orders").status_code == 403
     assert client.get("/admin/orders").status_code == 403
+    login("new-customer", "customer")
+    assert order(client, (1, 1)).status_code == 201
 
 
 @pytest.mark.parametrize(

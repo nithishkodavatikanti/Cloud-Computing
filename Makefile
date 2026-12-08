@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean
+.PHONY: help aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
@@ -28,6 +28,15 @@ lint: ## Run Python linting (requires ruff)
 test: ## Run unit tests (requires pytest)
 	@cd app && pytest -q
 
+aws-deploy: ## Build, push and deploy everything to AWS (ENV=dev|prod)
+	@bash scripts/aws-deploy.sh $(or $(ENV),dev)
+
+aws-destroy: ## Tear down the AWS environment (ENV=dev|prod)
+	@bash scripts/aws-destroy.sh $(or $(ENV),dev)
+
+pricing: ## Print the monthly cost scenarios
+	@python3 pricing/cost_model.py
+
 tf-validate: ## terraform validate (dev)
 	@bash scripts/tf-ops.sh validate dev
 
@@ -49,8 +58,8 @@ backup: ## Backup local DB
 restore: ## Restore local DB (FILE=path)
 	@[ -n "$(FILE)" ] && bash scripts/db-restore.sh $(FILE) || echo "Usage: make restore FILE=backups/x.sql.gz"
 
-loadtest: ## Run Locust load test
-	@bash scripts/load-test.sh
+loadtest: ## Run Locust load test (HOST=<api_base_url> for AWS)
+	@bash scripts/load-test.sh 200 10 10m $(or $(HOST),http://nginx:80)
 
 recover: ## Recover a service (SVC=app|redis|postgres|all)
 	@bash scripts/service-recovery.sh $(or $(SVC),all)

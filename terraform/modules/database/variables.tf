@@ -15,8 +15,9 @@ variable "username" {
   default = "shop_admin"
 }
 variable "engine_version" {
-  type    = string
-  default = "16.2"
+  type        = string
+  default     = "16"
+  description = "Major version only; RDS picks the current minor and auto-upgrades it."
 }
 variable "engine_version_major" {
   type    = string
@@ -57,10 +58,6 @@ variable "performance_insights" {
 variable "enhanced_monitoring" {
   type    = bool
   default = false
-}
-variable "secret_recovery_days" {
-  type    = number
-  default = 7
 }
 variable "tags" {
   type    = map(string)

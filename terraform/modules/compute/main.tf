@@ -32,30 +32,39 @@ resource "aws_lb_target_group" "app" {
   tags = merge(var.tags, { Name = "${var.name_prefix}-tg" })
 }
 
+# Browsers never talk to the ALB directly: CloudFront terminates HTTPS and
+# forwards /api/* here. The ALB security group only admits CloudFront's
+# origin-facing IP ranges, and this listener only forwards requests carrying
+# the secret X-Origin-Verify header that CloudFront adds. Everything else gets 403.
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.this.arn
   port              = 80
   protocol          = "HTTP"
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.app.arn
+    type = "fixed-response"
+    fixed_response {
+      content_type = "application/json"
+      message_body = "{\"detail\":\"Forbidden\"}"
+      status_code  = "403"
+    }
   }
   tags = merge(var.tags, { Name = "${var.name_prefix}-http-listener" })
 }
 
-# HTTPS listener is defined but requires a certificate ARN to be provided.
-resource "aws_lb_listener" "https" {
-  count             = var.certificate_arn != null ? 1 : 0
-  load_balancer_arn = aws_lb.this.arn
-  port              = 443
-  protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-  certificate_arn   = var.certificate_arn
-  default_action {
+resource "aws_lb_listener_rule" "from_cloudfront" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [var.origin_verify_secret]
+    }
+  }
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.app.arn
   }
-  tags = merge(var.tags, { Name = "${var.name_prefix}-https-listener" })
+  tags = var.tags
 }
 
 # ---------------------------------------------------------------------------
@@ -83,29 +92,33 @@ resource "aws_iam_instance_profile" "app" {
   role = aws_iam_role.app.id
 }
 
+# Least privilege: the instance can read exactly two secrets, pull from exactly
+# one ECR repository and write to exactly one log group. Shell access is via
+# SSM Session Manager (AmazonSSMManagedInstanceCore); there is no SSH key.
 data "aws_iam_policy_document" "app_perms" {
-  # Pull container images, write logs/metrics, SSM session access, Secrets read.
   statement {
-    effect = "Allow"
-    actions = [
-      "ssm:GetParameters", "ssm:GetParameter",
-      "secretsmanager:GetSecretValue",
-      "kms:Decrypt"
-    ]
-    resources = ["*"] # Scope by ARN/tag in production.
-  }
-  statement {
-    effect = "Allow"
-    actions = [
-      "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
-      "cloudwatch:PutMetricData"
-    ]
-    resources = ["*"]
-  }
-  statement {
+    sid       = "ReadAppSecrets"
     effect    = "Allow"
-    actions   = ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"]
-    resources = ["*"]
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [var.db_secret_arn, var.redis_secret_arn]
+  }
+  statement {
+    sid       = "EcrLogin"
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"] # this action does not support resource-level scoping
+  }
+  statement {
+    sid       = "EcrPullAppImage"
+    effect    = "Allow"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+    resources = [var.ecr_repository_arn]
+  }
+  statement {
+    sid       = "WriteAppLogs"
+    effect    = "Allow"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+    resources = ["${aws_cloudwatch_log_group.app.arn}:*"]
   }
 }
 
@@ -120,6 +133,7 @@ resource "aws_iam_role_policy_attachment" "ssm_core" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+# Lets the CloudWatch agent publish memory/disk metrics (cloudwatch:PutMetricData).
 resource "aws_iam_role_policy_attachment" "cw_agent" {
   role       = aws_iam_role.app.name
   policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
@@ -128,13 +142,27 @@ resource "aws_iam_role_policy_attachment" "cw_agent" {
 # ---------------------------------------------------------------------------
 # Launch template + Auto Scaling Group
 # ---------------------------------------------------------------------------
+data "aws_region" "current" {}
+
+# Application + boot logs. Created here (before any instance starts) so the
+# Docker awslogs driver always finds it.
+resource "aws_cloudwatch_log_group" "app" {
+  name              = "/aws/ec2/${var.name_prefix}-app"
+  retention_in_days = var.log_retention_days
+  tags              = var.tags
+}
+
 locals {
   user_data = templatefile("${path.module}/user-data.sh.tpl", {
+    aws_region            = data.aws_region.current.name
+    log_group_name        = aws_cloudwatch_log_group.app.name
     app_port              = var.app_port
     ecr_image             = var.ecr_image
     db_host               = var.db_host
+    db_name               = var.db_name
     db_secret_arn         = var.db_secret_arn
     redis_host            = var.redis_host
+    redis_secret_arn      = var.redis_secret_arn
     environment           = var.environment
     workers               = var.workers
     cognito_region        = var.cognito_region
@@ -197,8 +225,9 @@ resource "aws_autoscaling_group" "app" {
   desired_capacity    = var.desired_size
 
   target_group_arns         = [aws_lb_target_group.app.arn]
+  enabled_metrics           = ["GroupDesiredCapacity", "GroupInServiceInstances", "GroupPendingInstances", "GroupTerminatingInstances"]
   health_check_type         = "ELB"
-  health_check_grace_period = 90
+  health_check_grace_period = 180 # boot installs Docker and pulls the image
 
   launch_template {
     id      = aws_launch_template.app.id
@@ -209,7 +238,7 @@ resource "aws_autoscaling_group" "app" {
     strategy = "Rolling"
     preferences {
       min_healthy_percentage = 50
-      instance_warmup        = 90
+      instance_warmup        = 180
     }
   }
 

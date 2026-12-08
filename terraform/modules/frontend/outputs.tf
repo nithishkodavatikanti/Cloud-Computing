@@ -12,3 +12,8 @@ output "cloudfront_distribution_id" {
   description = "CloudFront Distribution ID for cache invalidation."
   value       = aws_cloudfront_distribution.frontend.id
 }
+
+output "site_url" {
+  description = "Public HTTPS URL of the shop (storefront, admin portal, and the API under /api)."
+  value       = "https://${aws_cloudfront_distribution.frontend.domain_name}"
+}

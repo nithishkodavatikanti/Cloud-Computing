@@ -6,5 +6,5 @@ output "target_group_arn_suffix" { value = aws_lb_target_group.app.arn_suffix }
 output "asg_name" { value = aws_autoscaling_group.app.name }
 output "launch_template_id" { value = aws_launch_template.app.id }
 output "http_listener_arn" { value = aws_lb_listener.http.arn }
-output "https_listener_arn" { value = try(aws_lb_listener.https[0].arn, null) }
 output "instance_role_arn" { value = aws_iam_role.app.arn }
+output "app_log_group_name" { value = aws_cloudwatch_log_group.app.name }

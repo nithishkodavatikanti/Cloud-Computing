@@ -119,6 +119,16 @@ app.include_router(order_router)
 
 
 # --- Middleware -------------------------------------------------------------
+def _route_template(request: Request) -> str:
+    """Route pattern such as ``/products/{product_id}`` (bounded metric labels).
+
+    Using the raw URL would create one Prometheus series per product id.
+    Requests that match no route are grouped under ``unmatched``.
+    """
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or "unmatched"
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]):
     request_id = request.headers.get(settings.request_id_header) or str(uuid.uuid4())
@@ -145,6 +155,7 @@ async def request_id_middleware(request: Request, call_next: Callable[[Request],
     try:
         response = await call_next(request)
         status_code = response.status_code
+        response.headers[settings.request_id_header] = request_id
         return response
     except Exception:
         logger.exception(
@@ -159,13 +170,15 @@ async def request_id_middleware(request: Request, call_next: Callable[[Request],
         )
     finally:
         elapsed = time.perf_counter() - start
-        metrics.REQUEST_COUNT.labels(method=request.method, path=request.url.path, status=str(status_code)).inc()
-        metrics.REQUEST_LATENCY.labels(method=request.method, path=request.url.path).observe(elapsed)
+        route = _route_template(request)
+        metrics.REQUEST_COUNT.labels(method=request.method, path=route, status=str(status_code)).inc()
+        metrics.REQUEST_LATENCY.labels(method=request.method, path=route).observe(elapsed)
         logger.info(
             "http.request.end",
             extra={
                 "method": request.method,
                 "path": request.url.path,
+                "route": route,
                 "status": status_code,
                 "duration_ms": round(elapsed * 1000, 2),
                 "request_id": request_id,
@@ -310,7 +323,9 @@ def get_product(product_id: int = Path(..., ge=1, le=MAX_INT)):
 
 @app.post("/admin/seed", tags=["admin"])
 def reseed(_user: dict = Depends(require_admin)):
-    """Re-seed demo products. Intended for local/dev environments only."""
+    """Re-seed demo products. Disabled in prod (it deletes the catalogue)."""
+    if settings.environment == "prod":
+        raise HTTPException(status_code=404, detail="Not Found")
     with database.session_scope() as session:
         old_ids = [row.id for row in session.query(database.Product.id)]
         session.query(database.Product).delete()

@@ -45,10 +45,18 @@ variable "alb_requests_per_target" {
   type    = number
   default = 1000
 }
-variable "certificate_arn" {
-  type     = string
-  nullable = true
-  default  = null
+variable "origin_verify_secret" {
+  type        = string
+  sensitive   = true
+  description = "Shared secret CloudFront sends in X-Origin-Verify; the ALB rejects requests without it."
+}
+variable "ecr_repository_arn" {
+  type        = string
+  description = "ARN of the ECR repository the instances may pull from."
+}
+variable "log_retention_days" {
+  type    = number
+  default = 14
 }
 variable "ecr_image" {
   type        = string
@@ -59,7 +67,15 @@ variable "db_secret_arn" {
   type        = string
   description = "Secrets Manager ARN holding DB credentials."
 }
+variable "db_name" {
+  type    = string
+  default = "shop"
+}
 variable "redis_host" { type = string }
+variable "redis_secret_arn" {
+  type        = string
+  description = "Secrets Manager ARN holding the Redis AUTH token."
+}
 variable "workers" {
   type    = number
   default = 4
