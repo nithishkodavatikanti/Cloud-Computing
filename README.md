@@ -1,6 +1,6 @@
 # CloudShop: Cloud-Native E-Commerce Platform on AWS (CCws26)
 
-CloudShop is an online shop with two user interfaces: a **storefront** for customers and an **admin portal** for shop staff. It runs on AWS in `eu-central-1` (Frankfurt). The whole platform is defined in Terraform, deployed with one command, and torn down with one command.
+CloudShop is an online shop with two user interfaces: a **storefront** for customers and an **admin portal** for shop staff. It runs on AWS in `eu-north-1` (Stockholm), the only region our AWS organisation allows. The whole platform is defined in Terraform, deployed with one command, and torn down with one command.
 
 | | |
 | --- | --- |
@@ -86,7 +86,7 @@ We compared the three large providers on what this project needs:
 | Managed PostgreSQL + Redis in the same VPC | RDS + ElastiCache | Azure Database + Azure Cache | Cloud SQL + Memorystore |
 | CDN + private bucket + path routing to an API in one place | CloudFront (OAC, functions, multiple origins) | Front Door | Cloud CDN + load balancer |
 | Terraform provider maturity, examples | Largest | Good | Good |
-| EU region | Frankfurt, close to our users (GDPR, low latency) | Germany West Central | Frankfurt |
+| EU region | Stockholm, the only region our AWS organisation allows (EU data residency, GDPR) | Germany West Central | Frankfurt |
 | Team experience | All four members had used AWS before | Little | Little |
 
 All three could run the shop. AWS won because Cognito gives us roles in the token with no extra code, CloudFront can serve the site and the API under one domain, and the team already knew it. That gave us the most time for reliability and observability work.
@@ -420,7 +420,7 @@ The test goes through CloudFront, just like real users:
 
 ```bash
 cd terraform/environments/dev
-export COGNITO_REGION=eu-central-1
+export COGNITO_REGION=eu-north-1
 export COGNITO_CLIENT_ID=$(terraform output -raw cognito_user_pool_client_id)
 export LOADTEST_USERNAME=loadtest@example.com LOADTEST_PASSWORD='…'   # a confirmed customer account
 HOST=$(terraform output -raw api_base_url); cd ../../..
@@ -448,7 +448,7 @@ What to describe below the table: when CPU crossed 60 %, when the new instance b
 
 ## Pricing
 
-All prices are on-demand list prices for **eu-central-1 (Frankfurt)** in USD, without Free Tier credits or tax. The calculation lives in `pricing/cost_model.py`; change the assumptions there and run `make pricing` to regenerate the tables.
+All prices are on-demand list prices for **eu-central-1 (Frankfurt)** in USD, without Free Tier credits or tax. The platform now runs in **eu-north-1 (Stockholm)**; these tables will be re-checked with Stockholm prices in the AWS Pricing Calculator. The calculation lives in `pricing/cost_model.py`; change the assumptions there and run `make pricing` to regenerate the tables.
 
 **Workload assumptions:** each monthly active user (MAU) visits 15 times a month and makes 25 API calls per visit (≈ 375 calls per MAU). API responses are about 5 KB, and about 0.3 MB of static files per visit (mostly cached by the browser). Peak traffic is 10 × the average.
 

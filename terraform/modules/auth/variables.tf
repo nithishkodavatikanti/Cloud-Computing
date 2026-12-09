@@ -11,7 +11,7 @@ variable "environment" {
 variable "aws_region" {
   description = "AWS region used to construct the Cognito issuer and JWKS URLs."
   type        = string
-  default     = "eu-central-1"
+  default     = "eu-north-1"
 }
 
 variable "tags" {
