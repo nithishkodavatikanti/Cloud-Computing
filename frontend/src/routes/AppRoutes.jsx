@@ -23,7 +23,6 @@ import AdminOrdersPage from '../pages/admin/AdminOrdersPage.jsx'
 import AdminInventoryPage from '../pages/admin/AdminInventoryPage.jsx'
 import AdminStatusPage from '../pages/admin/AdminStatusPage.jsx'
 import AdminOrderDetailPage from '../pages/admin/AdminOrderDetailPage.jsx'
-import PlaceholderPage from '../pages/PlaceholderPage.jsx'
 import NotFoundPage from '../pages/NotFoundPage.jsx'
 
 // All the pages of the website and their addresses.
