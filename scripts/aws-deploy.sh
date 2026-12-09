@@ -38,7 +38,7 @@ fi
 log "Ensuring the ECR repository exists"
 tf apply -input=false -auto-approve -target=module.registry
 REPO_URL="$(out ecr_repository_url)"
-REGION="$(aws configure get region || true)"; REGION="${AWS_REGION:-${REGION:-eu-central-1}}"
+REGION="$(aws configure get region || true)"; REGION="${AWS_REGION:-${REGION:-eu-north-1}}"
 
 # --- 3. image -----------------------------------------------------------------
 SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"

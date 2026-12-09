@@ -2,6 +2,6 @@
 #   terraform init -backend-config=backend.hcl
 bucket         = "REPLACE_WITH_YOUR_TF_STATE_BUCKET"
 key            = "sre-reliability-platform/dev/terraform.tfstate"
-region         = "eu-central-1"
+region         = "eu-north-1"
 dynamodb_table = "sre-platform-tf-locks"
 encrypt        = true

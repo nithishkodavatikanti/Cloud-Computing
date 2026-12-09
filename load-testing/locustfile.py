@@ -9,7 +9,7 @@ Local Docker stack (demo login, API at the root):
 
 AWS (API behind CloudFront under /api, real Cognito tokens):
 
-    export COGNITO_REGION=eu-central-1
+    export COGNITO_REGION=eu-north-1
     export COGNITO_CLIENT_ID=$(terraform -chdir=terraform/environments/dev output -raw cognito_user_pool_client_id)
     export LOADTEST_USERNAME=loadtest@example.com LOADTEST_PASSWORD='...'   # a confirmed customer
     locust -f load-testing/locustfile.py --host "$(terraform -chdir=terraform/environments/dev output -raw api_base_url)"
@@ -51,7 +51,7 @@ def _cognito_token() -> str | None:
     password = os.environ.get("LOADTEST_PASSWORD")
     if not (client_id and username and password):
         return None
-    region = os.environ.get("COGNITO_REGION", "eu-central-1")
+    region = os.environ.get("COGNITO_REGION", "eu-north-1")
     response = requests.post(
         f"https://cognito-idp.{region}.amazonaws.com/",
         headers={
