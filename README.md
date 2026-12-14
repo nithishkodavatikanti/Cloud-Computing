@@ -139,7 +139,8 @@ flowchart LR
 | 5 | API moved behind CloudFront under `/api` | The HTTPS site could not call an HTTP-only ALB (browsers block mixed content). One origin also removes CORS and lets us lock the ALB to CloudFront. |
 | 6 | Credentials generated into Secrets Manager | No secret is typed by a person, stored in Git or passed as a Terraform variable. |
 | 7 | Post-confirmation Lambda | New sign-ups are placed in `customer` automatically. Tokens without a group are refused. |
-| 8 | Dev database downsized to single-AZ `db.t3.small` | Idle cost. Prod keeps Multi-AZ (see [Pricing](#pricing)). |
+| 8 | Dev database is a single-AZ `db.t4g.micro` | Our AWS account is on the Free plan, which only allows micro database classes; it also cuts idle cost. Prod keeps Multi-AZ (see [Pricing](#pricing)). |
+| 9 | Region eu-north-1 (Stockholm) | Our AWS organisation allows only this region (service control policy). It is in the EU, and changing region is one Terraform variable. |
 
 ---
 
@@ -162,7 +163,7 @@ terraform/
 │   ├── storage/        # S3 ops bucket (backups, logs) with lifecycle rules
 │   └── monitoring/     # SNS topic, CloudWatch alarms, log metric filters, dashboard
 └── environments/
-    ├── dev/            # 2 AZs, 1 NAT, 2-4 × t3.small, single-AZ db.t3.small, 1 Redis node
+    ├── dev/            # 2 AZs, 1 NAT, 2-4 × t3.small, single-AZ db.t4g.micro, 1 Redis node
     └── prod/           # 3 AZs, 3 NAT, 3-12 × t3.medium, Multi-AZ db.r6g.large, 2 Redis nodes, deletion protection
 ```
 
@@ -400,7 +401,7 @@ More screenshots are in `docs/screenshots/`: cart, order history, inventory, pro
 | Static content | CloudFront edge cache, so page assets never reach our servers |
 | API | **Auto Scaling Group with target tracking on 60 % average CPU**: min 2, max 4 in dev; min 3, max 12 in prod (prod also tracks ALB requests per target). Instances are stateless, so any instance can serve any user. |
 | Reads | Redis caches product lists and details (30 s TTL); writes invalidate the affected keys |
-| Database | Indexes on name/category, connection pooling. 4 workers × 5 connections per instance = 20, so 4 instances stay well under the `db.t3.small` connection limit. |
+| Database | Indexes on name/category, connection pooling. 4 workers × 3 connections per instance = 12 in dev, so 4 instances use at most 48 of the roughly 80 connections a `db.t4g.micro` allows. |
 | Payloads | Pagination (max 100 items), gzip at CloudFront |
 
 The ASG publishes group metrics (`GroupInServiceInstances`, `GroupDesiredCapacity`), so every scaling action shows on the dashboard next to latency and CPU.
@@ -448,7 +449,7 @@ What to describe below the table: when CPU crossed 60 %, when the new instance b
 
 ## Pricing
 
-All prices are on-demand list prices for **eu-central-1 (Frankfurt)** in USD, without Free Tier credits or tax. The platform now runs in **eu-north-1 (Stockholm)**; these tables will be re-checked with Stockholm prices in the AWS Pricing Calculator. The calculation lives in `pricing/cost_model.py`; change the assumptions there and run `make pricing` to regenerate the tables.
+All prices are on-demand list prices for **eu-north-1 (Stockholm)** in USD, without Free Tier credits or tax, taken from the AWS Price List API in December 2026. The calculation lives in `pricing/cost_model.py`; change the assumptions there and run `make pricing` to regenerate the tables.
 
 **Workload assumptions:** each monthly active user (MAU) visits 15 times a month and makes 25 API calls per visit (≈ 375 calls per MAU). API responses are about 5 KB, and about 0.3 MB of static files per visit (mostly cached by the browser). Peak traffic is 10 × the average.
 
@@ -456,46 +457,46 @@ All prices are on-demand list prices for **eu-central-1 (Frankfurt)** in USD, wi
 
 | Scenario | MAU | API calls / month | Avg / peak req/s | Monthly cost | Cost per user |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Idle (dev stack, no users) | 0 | 0 | 0.0 / 0 | **$167.62** | n/a |
-| Small - 1,000 MAU | 1,000 | 375,000 | 0.1 / 1 | **$167.78** | $0.17 |
-| Medium - 10,000 MAU | 10,000 | 3,750,000 | 1.4 / 14 | **$307.05** | $0.03 |
-| Large - 50,000 MAU (prod config) | 50,000 | 18,750,000 | 7.1 / 71 | **$1,706.66** | $0.03 |
-| Large - 50,000 MAU (right-sized) | 50,000 | 18,750,000 | 7.1 / 71 | **$647.76** | $0.01 |
+| Idle (dev stack, no users) | 0 | 0 | 0.0 / 0 | **$135.18** | n/a |
+| Small - 1,000 MAU | 1,000 | 375,000 | 0.1 / 1 | **$135.32** | $0.14 |
+| Medium - 10,000 MAU | 10,000 | 3,750,000 | 1.4 / 14 | **$285.55** | $0.03 |
+| Large - 50,000 MAU (prod config) | 50,000 | 18,750,000 | 7.1 / 71 | **$1,587.83** | $0.03 |
+| Large - 50,000 MAU (right-sized) | 50,000 | 18,750,000 | 7.1 / 71 | **$614.77** | $0.01 |
 
 | Cost item | Idle | Small 1k | Medium 10k | Large 50k (prod) | Large 50k (right-sized) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| EC2 instances | $35.04 | $35.04 | $52.56 | $140.16 | $70.08 |
-| EBS volumes (20 GB each) | $3.81 | $3.81 | $5.71 | $7.62 | $7.62 |
-| RDS PostgreSQL | $37.31 | $37.31 | $74.62 | $426.64 | $149.24 |
-| ElastiCache Redis | $13.87 | $13.87 | $52.56 | $338.72 | $52.56 |
-| Application Load Balancer | $20.29 | $20.29 | $20.29 | $20.46 | $20.46 |
-| NAT gateway(s) | $38.48 | $38.49 | $76.82 | $115.50 | $77.55 |
+| EC2 instances | $31.54 | $31.54 | $47.30 | $126.14 | $63.07 |
+| EBS volumes (20 GB each) | $3.34 | $3.34 | $5.02 | $6.69 | $6.69 |
+| RDS PostgreSQL | $14.08 | $14.08 | $66.02 | $361.26 | $132.04 |
+| ElastiCache Redis | $15.33 | $15.33 | $56.94 | $316.82 | $56.94 |
+| Application Load Balancer | $18.03 | $18.03 | $18.03 | $18.19 | $18.19 |
+| NAT gateway(s) | $34.04 | $34.05 | $67.95 | $102.18 | $68.60 |
 | Public IPv4 addresses | $10.95 | $10.95 | $14.60 | $21.90 | $14.60 |
 | CloudFront | $0.00 | $0.00 | $0.00 | $19.50 | $19.50 |
 | Cognito | $0.00 | $0.00 | $0.00 | $600.00 | $220.00 |
-| CloudWatch (logs, metrics, alarms, dashboard) | $6.80 | $6.94 | $8.82 | $15.09 | $15.09 |
+| CloudWatch (logs, metrics, alarms, dashboard) | $6.80 | $6.92 | $8.62 | $14.07 | $14.07 |
 | Secrets Manager, ECR, S3 | $1.07 | $1.07 | $1.07 | $1.07 | $1.07 |
-| **Total** | **$167.62** | **$167.78** | **$307.05** | **$1,706.66** | **$647.76** |
+| **Total** | **$135.18** | **$135.32** | **$285.55** | **$1,587.83** | **$614.77** |
 
 | Scenario | Infrastructure assumed |
 | --- | --- |
-| Idle / Small | The `dev` environment as deployed: 2 × t3.small, single-AZ db.t3.small (50 GB), 1 × cache.t3.micro, 1 NAT, ALB in 2 AZs |
+| Idle / Small | The `dev` environment as deployed: 2 × t3.small, single-AZ db.t4g.micro (20 GB), 1 × cache.t3.micro, 1 NAT, ALB in 2 AZs |
 | Medium | On average 3 × t3.small (2 at night, 4 at peak), **Multi-AZ** db.t3.small, 2 × cache.t4g.small, 2 NATs |
 | Large (prod config) | The `prod` environment: on average 4 × t3.medium, Multi-AZ db.r6g.large (100 GB), 2 × cache.r6g.large, 3 NATs, 3 AZs |
 | Large (right-sized) | Same traffic, sized to the load: 4 × t3.small, Multi-AZ db.t3.medium, 2 × cache.t4g.small, 2 NATs, Cognito **Lite** tier |
 
 ### What the numbers show
 
-- **Idle is about $168/month, and almost all of it is fixed:** NAT gateway ($38), RDS ($37), EC2 minimum of 2 ($35), ALB ($20), public IPv4 ($11), Redis ($14). These run whether or not anybody shops, so the first 1,000 users cost almost nothing extra and the price per user is high ($0.17).
-- **The price per user falls fast with traffic:** from $0.17 at 1k to $0.03 at 10k MAU. The fixed base is shared by more users, and usage-based parts stay cheap: CloudFront is in its free tier (1 TB, 10 M requests) up to tens of thousands of users, and ALB capacity units are tiny because CloudFront reuses connections.
-- **High availability costs about double for the data tier.** Moving from 1k to 10k doubles RDS (Multi-AZ) and NAT (one per AZ). That is the price of surviving the loss of an availability zone.
+- **Idle is about $135/month (≈ $0.19 per hour), and almost all of it is fixed:** NAT gateway ($34), EC2 minimum of 2 ($32), ALB ($18), Redis ($15), database ($14), public IPv4 ($11). These run whether or not anybody shops, so the first 1,000 users cost almost nothing extra and the price per user is high ($0.14).
+- **The price per user falls fast with traffic:** from $0.14 at 1k to $0.03 at 10k MAU. The fixed base is shared by more users, and usage-based parts stay cheap: CloudFront is in its free tier (1 TB, 10 M requests) up to tens of thousands of users, and ALB capacity units are tiny because CloudFront reuses connections.
+- **High availability costs about double for the data tier.** Moving from 1k to 10k switches the database to Multi-AZ and adds a NAT per AZ. That is the price of surviving the loss of an availability zone.
 - **At 50k MAU, Cognito is the biggest line ($600).** The first 10,000 MAU are free, then the default Essentials tier charges $0.015/MAU. Our sign-in only needs features of the cheaper Lite tier ($0.0055/MAU), which brings this to $220.
-- **The prod configuration is over-sized for 50k users:** 7 req/s on average is little load. Right-sizing the database and cache cuts the bill from about $1,700 to about $650 ($0.01 per user). We would start with the right-sized setup and scale up when the dashboard shows the need; the alarms tell us when.
+- **The prod configuration is over-sized for 50k users:** 7 req/s on average is little load. Right-sizing the database and cache cuts the bill from about $1,590 to about $615 ($0.01 per user). We would start with the right-sized setup and scale up when the dashboard shows the need; the alarms tell us when.
 - **Not included:** Free Tier credits, data transfer for very large product images, email (Cognito sends verification mails itself up to its daily quota), WAF, and Reserved Instances/Savings Plans, which would cut EC2/RDS/Redis by about 30-40 % for a 1-year commitment.
 
-**Cost controls in place:** `aws-destroy.sh` outside demo windows (an idle dev stack costs about $5.50 per day), a single NAT and single-AZ database in dev, ECR keeps only 10 images, and S3 lifecycle rules for backups and logs.
+**Cost controls in place:** `aws-destroy.sh` outside demo windows (an idle dev stack costs about $4.50 per day), a single NAT and a Free plan-sized single-AZ database in dev, ECR keeps only 10 images, and S3 lifecycle rules for backups and logs. Our AWS account is on the Free plan with $100 of credits, which covers every test session and the final demo.
 
-**Price sources** (checked December 2026): EC2 t3: doit.com eu-central-1 tables · RDS PostgreSQL: sparecores.com (db.t3.small/medium, db.r6g.large) · NAT gateway $0.052/h + $0.052/GB: costfluent.com, projecthelena.com · ALB $0.027/h: cloudburn.io; $0.008/LCU-h: AWS ELB pricing page · Redis cache.t4g.small $0.036/h: upstash.com · Cognito: AWS Cognito pricing page (10k MAU free; Essentials $0.015, Lite $0.0055). Items marked *est.* in `pricing/cost_model.py` (EBS, RDS storage, cache.t3.micro, cache.r6g.large, CloudFront overage, log ingestion) are us-east-1 prices scaled to Frankfurt. Check them in the [AWS Pricing Calculator](https://calculator.aws) before quoting them.
+**Price sources:** AWS Price List API (`aws pricing get-products`, region code `eu-north-1`), December 2026. Cognito, CloudFront, public IPv4 and CloudWatch alarm/dashboard prices are the same in all EU regions (AWS pricing pages). Check them in the [AWS Pricing Calculator](https://calculator.aws) before quoting them.
 
 ---
 
