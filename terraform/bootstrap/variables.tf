@@ -1,7 +1,7 @@
 variable "region" {
   type        = string
   description = "AWS region for bootstrap resources."
-  default     = "eu-central-1"
+  default     = "eu-north-1"
 }
 
 variable "state_bucket_name" {

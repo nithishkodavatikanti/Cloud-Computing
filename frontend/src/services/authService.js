@@ -7,7 +7,7 @@
 // to Cognito is a change in .env and needs no changes to any page.
 //
 // Cognito settings (public values, never secrets) are read from .env:
-//   VITE_COGNITO_USER_POOL_ID   e.g. eu-central-1_AbCdEfGhI
+//   VITE_COGNITO_USER_POOL_ID   e.g. eu-north-1_AbCdEfGhI
 //   VITE_COGNITO_CLIENT_ID      the app client id (an app client WITHOUT a secret)
 import { PASSWORD_RULES, isStrongPassword } from '../utils/validation.js'
 
