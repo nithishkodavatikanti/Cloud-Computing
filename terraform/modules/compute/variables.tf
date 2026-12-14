@@ -80,6 +80,11 @@ variable "workers" {
   type    = number
   default = 4
 }
+variable "db_pool_max" {
+  type        = number
+  default     = 5
+  description = "Max database connections per worker process."
+}
 variable "tags" {
   type    = map(string)
   default = {}
