@@ -39,8 +39,9 @@ root cause, recovery, verification and prevention.
 Trigger: `bash scripts/incident-sim.sh <scenario>`.
 Recover: `bash scripts/service-recovery.sh [app|redis|postgres|all]`.
 
-AWS incident actions require the explicit `--confirm-aws` flag and never run
-automatically.
+The script only runs drills on the local stack. On a live AWS deployment, the
+server, Redis and database drills are run by hand with one AWS CLI command each;
+see "Running drills on AWS" in `incidents/INCIDENT_CATALOG.md`.
 
 ## Postmortem template
 

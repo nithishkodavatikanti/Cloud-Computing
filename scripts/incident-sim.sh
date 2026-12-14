@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Run a local incident simulation.
-# Usage: incident-sim.sh <scenario> [--confirm-aws]
+# Usage: incident-sim.sh <scenario>
+# Local Docker stack only. AWS drills are run by hand: see incidents/INCIDENT_CATALOG.md.
 # Scenarios: app-crash redis-outage db-outage latency 5xx-spike high-cpu
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 require_cmd docker
 SCENARIO="${1:-}"
-AWS_CONFIRM="${2:-}"
-[ -n "$SCENARIO" ] || usage "incident-sim.sh <scenario> [--confirm-aws]"
+[ -n "$SCENARIO" ] || usage "incident-sim.sh <app-crash|redis-outage|db-outage|latency|5xx-spike|high-cpu>"
 cd "$REPO_ROOT"
 
 case "$SCENARIO" in
@@ -40,11 +40,8 @@ case "$SCENARIO" in
     HIGH_CPU_LOAD=true docker compose up -d app
     ;;
   aws-*)
-    if [ "$AWS_CONFIRM" != "--confirm-aws" ]; then
-      die "AWS incident actions require the explicit --confirm-aws flag."
-    fi
-    warn "AWS incident simulation requires an existing deployment and is documented in incidents/."
+    die "This script only drills the local stack. Run AWS drills by hand: see 'Running drills on AWS' in incidents/INCIDENT_CATALOG.md."
     ;;
-  *) usage "incident-sim.sh <app-crash|redis-outage|db-outage|latency|5xx-spike|high-cpu> [--confirm-aws]" ;;
+  *) usage "incident-sim.sh <app-crash|redis-outage|db-outage|latency|5xx-spike|high-cpu>" ;;
 esac
 log "Scenario '$SCENARIO' started. See incidents/ for investigation steps."

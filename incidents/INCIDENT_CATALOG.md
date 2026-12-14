@@ -1,14 +1,15 @@
 # Incident simulations catalog
 
-All simulations are **safe and limited to the local Docker Compose environment**
-by default. AWS-side incident actions require the explicit `--confirm-aws` flag
-and are documented but never run automatically.
+`scripts/incident-sim.sh` runs these drills **only on the local Docker Compose
+stack**, so they are safe to practise at any time. Three of them can also be run on
+a live AWS deployment, by hand with the AWS CLI: see
+[Running drills on AWS](#running-drills-on-aws) at the end. The script never
+touches AWS.
 
-Trigger a scenario with:
+Trigger a local scenario with:
 
 ```bash
-bash scripts/incident-sim.sh <scenario>      # local
-bash scripts/incident-sim.sh aws-<scenario> --confirm-aws
+bash scripts/incident-sim.sh <scenario>
 ```
 
 Recover with:
@@ -154,3 +155,28 @@ bash scripts/service-recovery.sh [app|redis|postgres|all]
 - **Verification procedure:** CPU returns to idle; latency normalises.
 - **Prevention measures:** CPU target-tracking autoscaling; request-count
   scaling in prod; profiling + pagination to keep work bounded.
+
+---
+
+## Running drills on AWS
+
+These are run **by hand** against a deployed `dev` stack, for example during a
+load test, to show that the system survives the failure. Each one is a single
+AWS CLI command. Watch the CloudWatch dashboard (`terraform output -raw dashboard_name`)
+and the alarm emails while it runs.
+
+```bash
+cd terraform/environments/dev
+ASG=$(terraform output -raw asg_name)
+```
+
+| Drill | Command | What should happen |
+| --- | --- | --- |
+| API server failure (like `app-crash`) | `aws autoscaling terminate-instance-in-auto-scaling-group --instance-id "$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" --query 'AutoScalingGroups[0].Instances[0].InstanceId' --output text)" --no-should-decrement-desired-capacity` | The ALB stops sending traffic to that server; the ASG launches a replacement within a few minutes; `alb-unhealthy-targets` may fire briefly |
+| Redis outage (like `redis-outage`) | `aws elasticache reboot-cache-cluster --cache-cluster-id "$(aws elasticache describe-replication-groups --replication-group-id sre-dev-redis --query 'ReplicationGroups[0].MemberClusters[0]' --output text)" --cache-node-ids-to-reboot 0001` | The shop keeps working from the database (slower); the `CacheDegradedEvents` metric rises on the dashboard (there is no alarm for it); the cache returns after the reboot |
+| Database restart (like `db-outage`) | `aws rds reboot-db-instance --db-instance-identifier sre-dev-pg` | Dev is single-AZ, so orders and uncached reads fail for a few minutes; `/ready` reports not ready; 5xx alarms fire, then everything recovers on its own |
+
+`latency`, `5xx-spike` and `high-cpu` use the app's fault-injection settings
+(`INJECT_LATENCY_MS`, `INJECT_FAILURE_RATE`, `HIGH_CPU_LOAD`), which the AWS
+deployment does not set, so they are local-only drills.
+
