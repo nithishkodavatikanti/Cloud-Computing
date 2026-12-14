@@ -197,6 +197,8 @@ scripts/aws-deploy.sh dev        # or: make aws-deploy
 
 It ends by printing the shop URL. Make yourself an admin with `scripts/make-admin.sh dev you@example.com` after signing up, and confirm the SNS subscription email to receive alarms.
 
+An empty database is filled with a demo catalogue of 40 products in five categories (`app/seed_data.py`). To reset it later, run `scripts/seed-products.sh dev <admin-id-token>`.
+
 ### Update
 
 Run the same command again. Terraform changes only what differs. A new image triggers a rolling refresh with no downtime, and the frontend is re-uploaded.
@@ -515,6 +517,8 @@ Open **http://localhost:5173**. Demo logins only work locally (`DEV_AUTH`; the A
 | admin@example.com | Admin@1234 | admin |
 | demo@example.com | Demo@1234 | customer |
 
+The shop starts with a demo catalogue of 40 products in five categories, defined in `app/seed_data.py`. `scripts/seed-products.sh` resets it at any time.
+
 | Service | Address |
 | --- | --- |
 | Shop | http://localhost:5173 |
@@ -552,7 +556,7 @@ terraform -chdir=terraform/bootstrap destroy   # only at the very end: the remot
 ├── app/                     FastAPI backend (auth, routes, cache, metrics, logging) + Dockerfile + tests/
 ├── frontend/                React storefront + admin portal (Vite, Tailwind), docs/API-CONTRACT.md
 ├── terraform/               bootstrap/, modules/ (10), environments/dev|prod
-├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, load-test.sh, incident and ops helpers
+├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, seed-products.sh, load-test.sh, incident and ops helpers
 ├── load-testing/            locustfile.py, results/
 ├── monitoring/              Prometheus config + alert rules, Grafana provisioning, CloudWatch agent config
 ├── pricing/                 cost_model.py (generates the Pricing tables)
