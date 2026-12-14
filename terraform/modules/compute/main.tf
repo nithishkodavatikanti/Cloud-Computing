@@ -165,6 +165,7 @@ locals {
     redis_secret_arn      = var.redis_secret_arn
     environment           = var.environment
     workers               = var.workers
+    db_pool_max           = var.db_pool_max
     cognito_region        = var.cognito_region
     cognito_user_pool_id  = var.cognito_user_pool_id
     cognito_app_client_id = var.cognito_app_client_id

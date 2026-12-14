@@ -61,7 +61,7 @@ cat > "$ENV_FILE" <<EOF
 PORT=$APP_PORT
 ENVIRONMENT=${environment}
 WORKERS=${workers}
-DB_POOL_MAX=5
+DB_POOL_MAX=${db_pool_max}
 DATABASE_URL=postgresql+psycopg://$(urlencode "$DB_USER"):$(urlencode "$DB_PASS")@${db_host}:5432/${db_name}?sslmode=require
 REDIS_URL=rediss://:$(urlencode "$REDIS_TOKEN")@${redis_host}:6379/0
 COGNITO_AWS_REGION=${cognito_region}

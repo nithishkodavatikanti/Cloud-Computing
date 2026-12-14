@@ -62,7 +62,10 @@ module "database" {
   private_subnet_ids    = module.networking.private_subnet_ids
   db_sg_id              = module.security.db_sg_id
   db_name               = var.db_name
-  instance_class        = "db.t3.small" # dev: single-AZ, enough connections for 4 instances
+  instance_class        = "db.t4g.micro" # dev: Free plan allows only micro DB classes
+  allocated_storage     = 20             # Free plan limit
+  max_allocated_storage = 0              # no storage autoscaling in dev
+  performance_insights  = false
   multi_az              = false
   backup_retention_days = 1
   deletion_protection   = false
@@ -103,6 +106,7 @@ module "compute" {
   min_size                   = 2
   desired_size               = 2
   max_size                   = 4
+  db_pool_max                = 3 # 4 instances x 4 workers x 3 = 48 < ~80 connections of db.t4g.micro
   cpu_target                 = 60
   enable_alb_request_scaling = false
   ecr_image                  = local.ecr_image
