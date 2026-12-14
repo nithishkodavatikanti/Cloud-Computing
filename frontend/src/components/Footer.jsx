@@ -7,6 +7,8 @@ import { FREE_SHIPPING_THRESHOLD, formatWholePrice } from '../utils/format.js'
 
 const linkClass = 'text-sm text-slate-300 hover:text-white'
 
+const YEAR = new Date().getFullYear()
+
 export default function Footer() {
   const categories = useAsync(() => getCategories(), [])
   const { isAuthenticated } = useAuth()
@@ -75,8 +77,8 @@ export default function Footer() {
       </div>
 
       <div className="border-t border-slate-800 py-5 text-center text-sm text-slate-400">
-        © {new Date().getFullYear()} CloudShop. Demo store for a university project.
+        © {YEAR} CloudShop. Demo store for a university project.
       </div>
     </footer>
   )
-}
+}

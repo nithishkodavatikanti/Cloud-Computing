@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, NavLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { CartIcon, CloseIcon, CloudIcon, MenuIcon, SearchIcon, UserIcon } from './icons.jsx'
 import { useAuth } from '../hooks/useAuth.js'
@@ -14,11 +14,13 @@ function SearchForm({ className = '' }) {
   const [searchParams] = useSearchParams()
   const urlSearch = searchParams.get('search') || ''
   const [query, setQuery] = useState(urlSearch)
+  const [shownSearch, setShownSearch] = useState(urlSearch)
 
   // Keep the box in step with the address (e.g. after "Clear search" on the Shop page)
-  useEffect(() => {
+  if (urlSearch !== shownSearch) {
+    setShownSearch(urlSearch)
     setQuery(urlSearch)
-  }, [urlSearch])
+  }
 
   const handleSubmit = (event) => {
     event.preventDefault()
@@ -194,4 +196,4 @@ export default function Navbar() {
       )}
     </header>
   )
-}
+}
