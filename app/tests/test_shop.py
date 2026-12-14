@@ -9,6 +9,7 @@ import pytest
 import app.auth as auth
 from app.auth import get_current_user
 from app.main import app
+from app.seed_data import SEED_PRODUCTS
 
 NEW = {"name": "Desk Lamp", "description": "LED lamp", "price": 19.99, "stock": 5, "category": "office"}
 ADDRESS = {
@@ -64,11 +65,11 @@ def test_admin_endpoints_reject_others(client, login, method, path, body):
 
 def test_product_lifecycle_clears_cache(client, login):
     login("a1", "admin")
-    assert client.get("/products?page_size=100").json()["total"] == 8  # fills the cache
+    assert client.get("/products?page_size=100").json()["total"] == len(SEED_PRODUCTS)  # fills the cache
     created = client.post("/products", json=NEW)
     assert created.status_code == 201
     pid = created.json()["id"]
-    assert client.get("/products?page_size=100").json()["total"] == 9
+    assert client.get("/products?page_size=100").json()["total"] == len(SEED_PRODUCTS) + 1
 
     assert stock(client, pid) == 5
     assert client.put(f"/products/{pid}", json={**NEW, "price": 25}).json()["price"] == 25
@@ -94,9 +95,10 @@ def test_edit_keeps_featured_flag(client, login):
 
 
 def test_search_category_sort(client):
-    assert [p["name"] for p in client.get("/products?search=KEYBOARD").json()["items"]] == ["Mechanical Keyboard"]
-    assert client.get("/products?search=%25").json()["total"] == 0  # "%" is plain text, not a wildcard
-    assert client.get("/products?category=Accessories").json()["total"] == 5
+    assert [p["name"] for p in client.get("/products?search=KEYBOARD").json()["items"]] == ["Arc Mechanical Keyboard"]
+    with_percent = sum("%" in p["name"] + p["description"] for p in SEED_PRODUCTS)
+    assert client.get("/products?search=%25").json()["total"] == with_percent  # "%" is plain text, not a wildcard
+    assert client.get("/products?category=books").json()["total"] == 8
     prices = [p["price"] for p in client.get("/products?sort=price-desc").json()["items"]]
     assert prices == sorted(prices, reverse=True)
     assert client.get("/products?sort=nonsense").status_code == 422
@@ -110,7 +112,7 @@ def test_order_uses_database_prices_and_reduces_stock(client, login):
     body = r.json()
     assert body["status"] == "Processing"
     assert (body["subtotal"], body["shipping"], body["total"]) == (49.98, 4.9, 54.88)
-    assert body["items"] == [{"productId": 1, "name": "Wireless Mouse", "price": 24.99, "quantity": 2}]
+    assert body["items"] == [{"productId": 1, "name": "Lumen Wireless Charging Pad", "price": 24.99, "quantity": 2}]
     assert stock(client, 1) == before - 2  # cache was cleared
 
 
