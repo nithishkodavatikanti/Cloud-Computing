@@ -83,13 +83,14 @@ export async function getCategories() {
 }
 
 export async function getFeaturedProducts(limit = 4) {
-  if (!USE_MOCK) return (await getProducts({ pageSize: limit })).items // until the backend marks featured items
+  if (!USE_MOCK) return (await getProducts({ pageSize: 24 })).items.filter((p) => p.featured).slice(0, limit)
   await wait()
   return mockProducts.filter((p) => p.featured).slice(0, limit)
 }
 
 export async function getBestSellers(limit = 4) {
-  if (!USE_MOCK) return (await getProducts({ pageSize: limit })).items // until the backend marks best sellers
+  // The backend has no sales ranking yet: show in-stock items that are not already featured
+  if (!USE_MOCK) return (await getProducts({ pageSize: 24 })).items.filter((p) => !p.featured && p.stock > 0).slice(0, limit)
   await wait()
   return mockProducts.filter((p) => p.bestSeller).slice(0, limit)
 }

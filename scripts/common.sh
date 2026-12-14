@@ -32,7 +32,7 @@ confirm() {
   local prompt="$1"
   printf '%s [y/N]: ' "$prompt"
   read -r ans
-  case "${ans,,}" in y|yes) return 0;; *) die "Aborted by user.";; esac
+  case "$ans" in [yY] | [yY][eE][sS]) return 0 ;; *) die "Aborted by user." ;; esac
 }
 
 usage() {

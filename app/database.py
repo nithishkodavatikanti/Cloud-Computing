@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .config import settings
 from .metrics import DB_AVAILABLE
 from .models import Base, Order, OrderItem, Product  # noqa: F401  (re-exported)
+from .seed_data import SEED_PRODUCTS
 
 logger = logging.getLogger(settings.app_name)
 
@@ -77,72 +78,9 @@ def _init_db_unlocked() -> None:
     _upgrade_products_table()
     with session_scope() as session:
         if session.query(Product).count() == 0:
-            session.add_all(
-                [
-                    Product(
-                        name="Wireless Mouse",
-                        featured=True,
-                        description="Ergonomic 2.4GHz mouse.",
-                        price=24.99,
-                        stock=120,
-                        category="accessories",
-                    ),
-                    Product(
-                        name="Mechanical Keyboard",
-                        description="Hot-swappable switches.",
-                        price=89.0,
-                        stock=40,
-                        category="accessories",
-                    ),
-                    Product(
-                        name="USB-C Hub",
-                        description="7-in-1 adapter.",
-                        price=34.5,
-                        stock=200,
-                        category="accessories",
-                    ),
-                    Product(
-                        name='27" Monitor',
-                        featured=True,
-                        description="1440p IPS panel.",
-                        price=329.0,
-                        stock=25,
-                        category="displays",
-                    ),
-                    Product(
-                        name="Webcam 1080p",
-                        description="Auto-focus webcam.",
-                        price=54.99,
-                        stock=80,
-                        category="accessories",
-                    ),
-                    Product(
-                        name="Laptop Stand",
-                        description="Aluminium adjustable stand.",
-                        price=39.0,
-                        stock=150,
-                        category="accessories",
-                    ),
-                    Product(
-                        name="External SSD 1TB",
-                        featured=True,
-                        description="USB 3.2 NVMe drive.",
-                        price=119.0,
-                        stock=60,
-                        category="storage",
-                    ),
-                    Product(
-                        name="Noise-cancelling Headphones",
-                        featured=True,
-                        description="Bluetooth over-ear.",
-                        price=199.0,
-                        stock=35,
-                        category="audio",
-                    ),
-                ]
-            )
+            session.add_all([Product(**item) for item in SEED_PRODUCTS])
             session.commit()
-            logger.info("database.seeded", extra={"count": 8})
+            logger.info("database.seeded", extra={"count": len(SEED_PRODUCTS)})
 
 
 @contextmanager
