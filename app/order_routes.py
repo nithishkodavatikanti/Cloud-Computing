@@ -9,9 +9,9 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from . import cache, database
+from . import cache, database, stock_gate
 from .auth import get_user_role, require_admin, require_customer_or_admin
 from .schemas import OrderCreate, OrderOut, StatusUpdate
 
@@ -63,33 +63,76 @@ def _list(*filters) -> list[OrderOut]:
         return [_to_out(o) for o in session.execute(query).scalars()]
 
 
+def _load_stock(ids: list[int]) -> dict[int, int]:
+    """Current stock from Postgres, used to load the Redis gate counters."""
+    with database.session_scope() as session:
+        rows = session.execute(select(database.Product.id, database.Product.stock).where(database.Product.id.in_(ids)))
+        return {pid: stock for pid, stock in rows}
+
+
+class _NotEnough(Exception):
+    def __init__(self, product) -> None:
+        self.product = product
+
+
 @router.post("/orders", status_code=201, response_model=OrderOut)
 def create_order(body: OrderCreate, user: dict[str, Any] = Depends(require_customer_or_admin)):
-    """Place an order in ONE transaction. Prices and totals come from the database."""
+    """Place an order. Prices and totals come from the database.
+
+    1. The Redis stock gate reserves the items. When they are gone the buyer
+       gets 409 at once and Postgres is never touched (flash-sale path).
+    2. Postgres takes the stock with ``UPDATE ... WHERE stock >= n`` in ONE
+       transaction, so even a wrong gate counter cannot oversell.
+    """
     wanted: Counter[int] = Counter()
     for line in body.items:
         wanted[line.productId] += line.quantity
 
-    with database.session_scope() as session:
-        # Row locks (taken in id order to avoid deadlocks) stop two buyers
-        # from both taking the last item. Any error rolls everything back.
-        query = (
-            select(database.Product)
-            .where(database.Product.id.in_(wanted))
-            .order_by(database.Product.id)
-            .with_for_update()
-        )
-        products = {p.id: p for p in session.execute(query).scalars()}
+    try:
+        reserved = stock_gate.reserve(wanted, _load_stock)
+    except stock_gate.SoldOut as exc:
+        raise HTTPException(status_code=409, detail=f"Only {exc.left} left of this product") from exc
 
+    try:
+        result = _place_order(body, user, wanted)
+    except _NotEnough as exc:
+        stock_gate.reset(exc.product.id)  # counter was wrong: re-load it from Postgres
+        if reserved:
+            stock_gate.release({pid: q for pid, q in wanted.items() if pid != exc.product.id})
+        raise HTTPException(status_code=409, detail=f"Only {exc.product.stock} left of {exc.product.name}") from exc
+    except BaseException:
+        if reserved:
+            stock_gate.release(wanted)
+        raise
+
+    cache.invalidate_products(*wanted)  # stock changed
+    return result
+
+
+def _place_order(body: OrderCreate, user: dict[str, Any], wanted: Counter[int]) -> OrderOut:
+    with database.session_scope() as session:
+        products = {
+            p.id: p for p in session.execute(select(database.Product).where(database.Product.id.in_(wanted))).scalars()
+        }
         subtotal = Decimal("0")
         items = []
-        for product_id, quantity in wanted.items():
+        for product_id in sorted(wanted):  # id order, so two orders never deadlock
+            quantity = wanted[product_id]
             product = products.get(product_id)
             if product is None:
                 raise HTTPException(status_code=422, detail=f"Product {product_id} does not exist")
-            if product.stock < quantity:
-                raise HTTPException(status_code=409, detail=f"Only {product.stock} left of {product.name}")
-            product.stock -= quantity
+            # Atomic: the row is locked only for this one statement, and the
+            # WHERE makes overselling impossible. Any error rolls everything back.
+            taken = session.execute(
+                update(database.Product)
+                .where(database.Product.id == product_id, database.Product.stock >= quantity)
+                .values(stock=database.Product.stock - quantity)
+                .execution_options(synchronize_session=False)
+            ).rowcount
+            if taken != 1:
+                session.rollback()
+                session.refresh(product)
+                raise _NotEnough(product)
             price = Decimal(str(product.price)).quantize(Decimal("0.01"))
             subtotal += price * quantity
             items.append(database.OrderItem(product_id=product_id, name=product.name, price=price, quantity=quantity))
@@ -120,10 +163,7 @@ def create_order(body: OrderCreate, user: dict[str, Any] = Depends(require_custo
         order.order_number = f"CS-{datetime.now(UTC).year}-{order.id:05d}"
         session.commit()
         session.refresh(order)
-        result = _to_out(order)
-
-    cache.invalidate_products(*wanted)  # stock changed
-    return result
+        return _to_out(order)
 
 
 @router.get("/orders", response_model=list[OrderOut])

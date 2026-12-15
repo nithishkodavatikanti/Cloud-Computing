@@ -65,6 +65,8 @@ services:
 
   nginx:
     image: nginx:1.27-alpine
+    ulimits:
+      nofile: 65535 # thousands of open connections during flash-sale tests
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:

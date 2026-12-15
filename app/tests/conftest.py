@@ -41,6 +41,29 @@ class FakeRedis:
     def ping(self) -> bool:
         return True
 
+    def set(self, key: str, value, nx: bool = False, ex: int | None = None) -> bool:
+        if nx and key in self.store:
+            return False
+        self.store[key] = str(value)
+        return True
+
+    def eval(self, script: str, numkeys: int, *args):
+        """Runs the two stock-gate Lua scripts (app/stock_gate.py) in Python."""
+        keys, argv = args[:numkeys], [int(a) for a in args[numkeys:]]
+        if "DECRBY" in script:  # reserve
+            for i, key in enumerate(keys, start=1):
+                if key not in self.store:
+                    return [-1, i]
+                if int(self.store[key]) < argv[i - 1]:
+                    return [0, i, int(self.store[key])]
+            for key, quantity in zip(keys, argv, strict=True):
+                self.store[key] = str(int(self.store[key]) - quantity)
+            return [1]
+        for key, quantity in zip(keys, argv, strict=True):  # release
+            if key in self.store:
+                self.store[key] = str(int(self.store[key]) + quantity)
+        return 1
+
 
 @pytest.fixture()
 def fake_redis(monkeypatch):
