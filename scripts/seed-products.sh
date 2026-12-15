@@ -2,7 +2,7 @@
 # Replace the product catalogue with the demo catalogue in app/seed_data.py.
 #
 #   scripts/seed-products.sh                 # local stack (uses the demo admin login)
-#   scripts/seed-products.sh dev <TOKEN>     # AWS dev: TOKEN = an admin's Cognito ID token
+#   scripts/seed-products.sh dev <TOKEN>     # AWS dev: TOKEN = an admin's Cognito access token
 #
 # Calls POST /admin/seed, which deletes all products and loads the catalogue.
 # Orders keep their item names and prices. Disabled in prod.

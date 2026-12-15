@@ -25,16 +25,14 @@ import signal
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 
-from . import cache, database, metrics
+from . import cache, database, metrics, stock_gate
 from .auth import require_admin
 from .auth_routes import router as auth_router
 from .config import settings
@@ -119,82 +117,77 @@ app.include_router(order_router)
 
 
 # --- Middleware -------------------------------------------------------------
-def _route_template(request: Request) -> str:
-    """Route pattern such as ``/products/{product_id}`` (bounded metric labels).
+class RequestMiddleware:
+    """Request id, Prometheus metrics, one JSON log line and 500 safety net.
 
-    Using the raw URL would create one Prometheus series per product id.
-    Requests that match no route are grouped under ``unmatched``.
+    Plain ASGI instead of ``@app.middleware``: Starlette's BaseHTTPMiddleware
+    adds a task and memory streams to every request, which costs about a
+    third of the throughput during a flash sale.
     """
-    route = request.scope.get("route")
-    return getattr(route, "path", None) or "unmatched"
 
+    def __init__(self, app) -> None:
+        self.app = app
+        self.header = settings.request_id_header.lower().encode()
 
-@app.middleware("http")
-async def request_id_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]):
-    request_id = request.headers.get(settings.request_id_header) or str(uuid.uuid4())
-    request.state.request_id = request_id
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = next((v.decode() for k, v in scope["headers"] if k == self.header), "") or str(uuid.uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        id_header = (self.header, request_id.encode())
 
-    logger.info(
-        "http.request.start",
-        extra={
-            "method": request.method,
-            "path": request.url.path,
-            "request_id": request_id,
-        },
-    )
+        if _shutdown_event.is_set():
+            await self._json(send, 503, b'{"detail":"Service shutting down"}', id_header)
+            return
 
-    if _shutdown_event.is_set():
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "Service shutting down"},
-            headers={settings.request_id_header: request_id},
-        )
-
-    start = time.perf_counter()
-    status_code = 500
-    try:
-        response = await call_next(request)
-        status_code = response.status_code
-        response.headers[settings.request_id_header] = request_id
-        return response
-    except Exception:
-        logger.exception(
-            "http.request.error",
-            extra={"method": request.method, "path": request.url.path},
-        )
         status_code = 500
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Internal Server Error"},
-            headers={settings.request_id_header: request_id},
-        )
-    finally:
-        elapsed = time.perf_counter() - start
-        route = _route_template(request)
-        metrics.REQUEST_COUNT.labels(method=request.method, path=route, status=str(status_code)).inc()
-        metrics.REQUEST_LATENCY.labels(method=request.method, path=route).observe(elapsed)
-        logger.info(
-            "http.request.end",
-            extra={
-                "method": request.method,
-                "path": request.url.path,
-                "route": route,
-                "status": status_code,
-                "duration_ms": round(elapsed * 1000, 2),
-                "request_id": request_id,
-            },
-        )
+        started = False
+
+        async def send_with_id(message) -> None:
+            nonlocal status_code, started
+            if message["type"] == "http.response.start":
+                started = True
+                status_code = message["status"]
+                message["headers"] = [*message.get("headers", []), id_header]
+            await send(message)
+
+        start = time.perf_counter()
+        metrics.IN_PROGRESS.inc()
+        try:
+            await self.app(scope, receive, send_with_id)
+        except Exception:
+            logger.exception("http.request.error", extra={"method": scope["method"], "path": scope["path"]})
+            status_code = 500
+            if started:
+                raise
+            await self._json(send, 500, b'{"detail":"Internal Server Error"}', id_header)
+        finally:
+            metrics.IN_PROGRESS.dec()
+            elapsed = time.perf_counter() - start
+            route = getattr(scope.get("route"), "path", None) or "unmatched"  # bounded metric labels
+            metrics.REQUEST_COUNT.labels(method=scope["method"], path=route, status=str(status_code)).inc()
+            metrics.REQUEST_LATENCY.labels(method=scope["method"], path=route).observe(elapsed)
+            logger.info(
+                "http.request.end",
+                extra={
+                    "method": scope["method"],
+                    "path": scope["path"],
+                    "route": route,
+                    "status": status_code,
+                    "duration_ms": round(elapsed * 1000, 2),
+                    "request_id": request_id,
+                },
+            )
+
+    @staticmethod
+    async def _json(send, status: int, body: bytes, id_header) -> None:
+        headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), id_header]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
 
 
-@app.middleware("http")
-async def metrics_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]):
-    if request.url.path == "/metrics":
-        return await call_next(request)
-    metrics.IN_PROGRESS.inc()
-    try:
-        return await call_next(request)
-    finally:
-        metrics.IN_PROGRESS.dec()
+app.add_middleware(RequestMiddleware)
 
 
 # --- Endpoints --------------------------------------------------------------
@@ -332,6 +325,7 @@ def reseed(_user: dict = Depends(require_admin)):
         session.commit()
     database.init_db()
     cache.invalidate_products(*old_ids)
+    stock_gate.reset(*old_ids)
     return {"status": "reseeded"}
 
 

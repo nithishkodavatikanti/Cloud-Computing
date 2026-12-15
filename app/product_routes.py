@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
 
-from . import cache, database
+from . import cache, database, stock_gate
 from .auth import require_admin
 from .schemas import MAX_INT, Product, ProductInput, Restock
 
@@ -25,6 +25,7 @@ def _save(session, product) -> Product:
     session.refresh(product)
     result = Product.model_validate(product)
     cache.invalidate_products(product.id)
+    stock_gate.reset(product.id)  # stock may have changed
     return result
 
 
@@ -52,6 +53,7 @@ def delete_product(product_id: int = ProductId):
         session.delete(_locked_product(session, product_id))
         session.commit()
     cache.invalidate_products(product_id)
+    stock_gate.reset(product_id)
     return Response(status_code=204)
 
 

@@ -63,6 +63,13 @@ CACHE_MISSES = Counter(
     registry=REGISTRY,
 )
 
+STOCK_GATE = Counter(
+    "app_stock_gate_total",
+    "Order attempts at the Redis stock gate: reserved, sold_out (answered without the DB) or bypass (Redis down).",
+    labelnames=("result",),
+    registry=REGISTRY,
+)
+
 
 def metrics_response() -> tuple[bytes, str]:
     """Return (body, content_type) for the /metrics endpoint."""

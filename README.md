@@ -403,10 +403,38 @@ More screenshots are in `docs/screenshots/`: cart, order history, inventory, pro
 | Static content | CloudFront edge cache, so page assets never reach our servers |
 | API | **Auto Scaling Group with target tracking on 60 % average CPU**: min 2, max 4 in dev; min 3, max 12 in prod (prod also tracks ALB requests per target). Instances are stateless, so any instance can serve any user. |
 | Reads | Redis caches product lists and details (30 s TTL); writes invalidate the affected keys |
+| Hot products (flash sales) | Redis stock gate answers "sold out" without the database; Postgres takes stock with one atomic `UPDATE … WHERE stock >= n` |
 | Database | Indexes on name/category, connection pooling. 4 workers × 3 connections per instance = 12 in dev, so 4 instances use at most 48 of the roughly 80 connections a `db.t4g.micro` allows. |
 | Payloads | Pagination (max 100 items), gzip at CloudFront |
 
 The ASG publishes group metrics (`GroupInServiceInstances`, `GroupDesiredCapacity`), so every scaling action shows on the dashboard next to latency and CPU.
+
+### Flash sale: 50,000 buyers, one product
+
+The hardest moment for a shop is a drop: thousands of people click "buy" on the same item in the same second. If every click goes to Postgres, they all queue on **one row lock**, so latency grows with every extra buyer.
+
+**How we handle it (three layers):**
+
+1. **Redis stock gate** (`app/stock_gate.py`). A Lua script checks and decrements a per-product counter in one atomic step. Once the item is gone, every further buyer gets an instant `409 Sold out` from Redis and **never touches the database**. However many people click, at most `stock` requests reach Postgres.
+2. **Atomic update in Postgres** (`app/order_routes.py`). The order takes stock with `UPDATE … SET stock = stock - n WHERE stock >= n`. Postgres stays the source of truth: even a wrong Redis counter cannot oversell. If Redis is down, the gate is skipped and Postgres alone keeps orders correct (degraded but safe).
+3. **A lean request path.** Plain ASGI middleware instead of Starlette's `BaseHTTPMiddleware`, one log line per request, and nginx keepalive to the app (`proxy_http_version 1.1`), so connections are reused instead of exhausting ports.
+
+**Result** (`scripts/flash-sale.sh`: k6, 50,000 purchase attempts, 2,000 at the same time, 100 watches in stock; local Docker stack, 1 app container with 4 workers):
+
+| Version | Throughput | Time for 50,000 buyers | p50 | p95 | p99 | Sold | Oversold | Errors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before (row lock per order) | 1,117 req/s | ~45 s | 1.77 s | 2.43 s | 2.87 s | 100 | 0 | 0 |
+| **After (Redis gate + atomic update)** | **6,349 req/s** | **~8 s** | **324 ms** | **448 ms** | **476 ms** | **100** | **0** | **0** |
+
+That is **5.7× the throughput and 5× lower p95 latency**, and correctness held at every load. The test passes only if exactly 100 orders succeed, everyone else gets "sold out", nothing errors and the final stock is 0. The metric `app_stock_gate_total{result="sold_out"}` counts the buyers turned away without touching the database.
+
+**What this means on AWS.** The app is stateless, so throughput scales with instances; Redis (one counter per product) and Postgres (only `stock` writes) are no longer the bottleneck. The AWS run measures throughput per `t3.small` and multiplies it by the instance count. To answer 50,000 buyers within a few seconds, the ASG is scaled out *before* a planned drop (a scheduled action), because target tracking needs minutes to react to a spike measured in seconds.
+
+```bash
+scripts/flash-sale.sh                       # local: 50,000 buyers for 100 items
+BUYERS=10000 STOCK=50 scripts/flash-sale.sh # smaller run
+CUSTOMER_TOKEN=… ADMIN_TOKEN=… scripts/flash-sale.sh dev   # AWS dev, through CloudFront
+```
 
 ### Test setup
 
@@ -556,8 +584,8 @@ terraform -chdir=terraform/bootstrap destroy   # only at the very end: the remot
 ├── app/                     FastAPI backend (auth, routes, cache, metrics, logging) + Dockerfile + tests/
 ├── frontend/                React storefront + admin portal (Vite, Tailwind), docs/API-CONTRACT.md
 ├── terraform/               bootstrap/, modules/ (10), environments/dev|prod
-├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, seed-products.sh, load-test.sh, incident and ops helpers
-├── load-testing/            locustfile.py, results/
+├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, seed-products.sh, load-test.sh, flash-sale.sh, incident and ops helpers
+├── load-testing/            locustfile.py (shopping mix), flash-sale.js (k6, 50k buyers), results/
 ├── monitoring/              Prometheus config + alert rules, Grafana provisioning, CloudWatch agent config
 ├── pricing/                 cost_model.py (generates the Pricing tables)
 ├── docs/                    RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
