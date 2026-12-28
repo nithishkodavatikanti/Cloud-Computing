@@ -25,6 +25,14 @@ case "$TARGET" in
     TOKEN=""
     ADMIN="demo:flash-admin:admin" # demo login, only accepted by the local stack
     ;;
+  k8s)
+    # The local Kubernetes cluster (scripts/k8s-local.sh): k6 joins kind's Docker
+    # network and hits the api NodePort on a node, like the ALB does on EKS.
+    NETWORK=(--network kind)
+    URL="http://cloudshop-control-plane:30080"
+    TOKEN=""
+    ADMIN="demo:flash-admin:admin"
+    ;;
   dev)
     require_cmd terraform
     if [ -z "${CUSTOMER_TOKEN:-}" ] || [ -z "${ADMIN_TOKEN:-}" ]; then
@@ -37,7 +45,7 @@ case "$TARGET" in
     TOKEN="$CUSTOMER_TOKEN"
     ADMIN="$ADMIN_TOKEN"
     ;;
-  *) die "usage: flash-sale.sh [local | dev]" ;;
+  *) die "usage: flash-sale.sh [local | k8s | dev]" ;;
 esac
 
 BUYERS="${BUYERS:-50000}"
@@ -47,7 +55,7 @@ confirm "Send $BUYERS purchase attempts to $URL (this resets the product's stock
 mkdir -p "$REPO_ROOT/load-testing/results"
 OUT="$REPO_ROOT/load-testing/results/flash-sale-$TARGET-$(date +%Y%m%d-%H%M%S).txt"
 log "Running k6, results go to ${OUT#"$REPO_ROOT"/}"
-[ "$TARGET" = local ] && log "Live dashboard: http://localhost:3000/d/cloudshop-flash-sale (Grafana, admin/admin)"
+[ "$TARGET" != dev ] && log "Live dashboard: http://localhost:3000/d/cloudshop-flash-sale (Grafana, admin/admin)"
 
 docker run --rm "${NETWORK[@]+"${NETWORK[@]}"}" --ulimit nofile=65535 \
   -v "$REPO_ROOT/load-testing:/lt:ro" \

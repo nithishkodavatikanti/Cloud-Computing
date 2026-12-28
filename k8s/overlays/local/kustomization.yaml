@@ -1,0 +1,45 @@
+# Local cluster (kind): Postgres, Redis, the shop frontend and Prometheus/Grafana
+# run as pods too. Build with: scripts/k8s-local.sh up
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cloudshop
+resources:
+  - ../../base
+  - postgres.yaml
+  - redis.yaml
+  - frontend.yaml
+  - monitoring.yaml
+images:
+  - { name: cloudshop-api, newName: cloudshop/api, newTag: local }
+  - { name: cloudshop-indexer, newName: cloudshop/indexer, newTag: local }
+  - { name: cloudshop-frontend, newName: cloudshop/frontend, newTag: local }
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=local
+      - DEV_AUTH=true # demo login, this computer only
+      - FRONTEND_ORIGINS=http://localhost:5173
+  - name: grafana-dashboards
+    files:
+      - overview.json=../../../monitoring/grafana/provisioning/dashboards/overview.json
+      - flash-sale.json=../../../monitoring/grafana/provisioning/dashboards/flash-sale.json
+secretGenerator:
+  - name: app-secrets
+    literals:
+      - DATABASE_URL=postgresql+psycopg://shop:shop@postgres:5432/shop
+      - REDIS_URL=redis://redis:6379/0
+  - name: postgres-auth
+    literals:
+      - POSTGRES_USER=shop
+      - POSTGRES_PASSWORD=shop
+      - POSTGRES_DB=shop
+patches:
+  - target: { kind: Service, name: api }
+    patch: |-
+      - op: add
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30080

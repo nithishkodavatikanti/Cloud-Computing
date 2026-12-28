@@ -1,0 +1,37 @@
+# Zero trust inside the cluster: nothing talks to anything unless allowed here.
+# (Enforced by the AWS VPC CNI on EKS with network policies enabled.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The API takes traffic from anywhere (the ALB / NodePort, Prometheus).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+spec:
+  podSelector:
+    matchLabels: { app: api }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8000 }]
+---
+# Each store: only the api and the indexer may connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stores-from-app-only
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [elasticsearch, mongo, cassandra, postgres, redis] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app, operator: In, values: [api, indexer] }

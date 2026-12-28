@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudshop
+  labels:
+    # Pods must not run as root, escalate privileges or use host namespaces.
+    pod-security.kubernetes.io/enforce: baseline

@@ -52,6 +52,6 @@ def configure_logging() -> logging.Logger:
     root.addHandler(handler)
     root.setLevel(level)
     # Quiet noisy libraries but keep warnings.
-    for noisy in ("uvicorn.access", "uvicorn.error"):
+    for noisy in ("uvicorn.access", "uvicorn.error", "httpx", "cassandra", "pymongo"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return logging.getLogger(settings.app_name)

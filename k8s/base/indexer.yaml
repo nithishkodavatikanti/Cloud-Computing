@@ -1,0 +1,34 @@
+# Background indexer (app/indexer.py): embeddings into pgvector, search index sync.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indexer
+  labels: { app: indexer }
+spec:
+  replicas: 1
+  strategy: { type: Recreate } # one indexer at a time
+  selector:
+    matchLabels: { app: indexer }
+  template:
+    metadata:
+      labels: { app: indexer }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: indexer
+          image: cloudshop-indexer
+          envFrom:
+            - configMapRef: { name: app-config }
+            - secretRef: { name: app-secrets }
+          env:
+            - { name: STORE_TIMEOUT_SECONDS, value: "5" }
+            - { name: INDEXER_INTERVAL_SECONDS, value: "30" }
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
