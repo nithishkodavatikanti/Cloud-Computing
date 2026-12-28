@@ -7,6 +7,8 @@ gauges for Postgres and Redis.
 
 from __future__ import annotations
 
+import os
+
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -14,7 +16,14 @@ from prometheus_client import (
     Gauge,
     Histogram,
     generate_latest,
+    multiprocess,
 )
+
+# uvicorn runs several worker processes. Without this, every scrape reads ONE
+# random worker and the numbers are a fraction of the real traffic. With
+# PROMETHEUS_MULTIPROC_DIR set (Dockerfile), workers write their values to
+# shared files and /metrics adds them up.
+MULTIPROCESS = bool(os.environ.get("PROMETHEUS_MULTIPROC_DIR"))
 
 REGISTRY: CollectorRegistry = CollectorRegistry()
 
@@ -36,18 +45,21 @@ REQUEST_LATENCY = Histogram(
 IN_PROGRESS = Gauge(
     "http_requests_in_progress",
     "In-progress HTTP requests.",
+    multiprocess_mode="livesum",  # summed over running workers
     registry=REGISTRY,
 )
 
 DB_AVAILABLE = Gauge(
     "app_database_available",
     "1 if the database is reachable, 0 otherwise.",
+    multiprocess_mode="mostrecent",
     registry=REGISTRY,
 )
 
 REDIS_AVAILABLE = Gauge(
     "app_redis_available",
     "1 if Redis is reachable, 0 otherwise.",
+    multiprocess_mode="mostrecent",
     registry=REGISTRY,
 )
 
@@ -70,7 +82,18 @@ STOCK_GATE = Counter(
     registry=REGISTRY,
 )
 
+# Start the flash-sale series at 0, so dashboards can count exactly from the
+# first sale instead of from whenever a series first appeared.
+for _status in ("201", "409", "500"):
+    REQUEST_COUNT.labels(method="POST", path="/orders", status=_status)
+for _result in ("reserved", "sold_out", "bypass"):
+    STOCK_GATE.labels(result=_result)
+
 
 def metrics_response() -> tuple[bytes, str]:
     """Return (body, content_type) for the /metrics endpoint."""
+    if MULTIPROCESS:
+        registry = CollectorRegistry()
+        multiprocess.MultiProcessCollector(registry)
+        return generate_latest(registry), CONTENT_TYPE_LATEST
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST

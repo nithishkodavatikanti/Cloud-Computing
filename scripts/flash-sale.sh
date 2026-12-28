@@ -47,6 +47,7 @@ confirm "Send $BUYERS purchase attempts to $URL (this resets the product's stock
 mkdir -p "$REPO_ROOT/load-testing/results"
 OUT="$REPO_ROOT/load-testing/results/flash-sale-$TARGET-$(date +%Y%m%d-%H%M%S).txt"
 log "Running k6, results go to ${OUT#"$REPO_ROOT"/}"
+[ "$TARGET" = local ] && log "Live dashboard: http://localhost:3000/d/cloudshop-flash-sale (Grafana, admin/admin)"
 
 docker run --rm "${NETWORK[@]+"${NETWORK[@]}"}" --ulimit nofile=65535 \
   -v "$REPO_ROOT/load-testing:/lt:ro" \

@@ -1,4 +1,4 @@
-.PHONY: help aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean
+.PHONY: help flash-sale demo-open aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
@@ -60,6 +60,12 @@ restore: ## Restore local DB (FILE=path)
 
 loadtest: ## Run Locust load test (HOST=<api_base_url> for AWS)
 	@bash scripts/load-test.sh 200 10 10m $(or $(HOST),http://nginx:80)
+
+flash-sale: ## Flash sale: BUYERS (50000) try to buy STOCK (100) of one product (TARGET=local|dev)
+	@BUYERS=$(or $(BUYERS),50000) STOCK=$(or $(STOCK),100) P95_MS=$(or $(P95_MS),2000) bash scripts/flash-sale.sh $(or $(TARGET),local)
+
+demo-open: ## Open the shop, the live flash-sale dashboard and Prometheus in the browser
+	@open http://localhost:5173 http://localhost:3000/d/cloudshop-flash-sale http://localhost:9090/targets
 
 recover: ## Recover a service (SVC=app|redis|postgres|all)
 	@bash scripts/service-recovery.sh $(or $(SVC),all)

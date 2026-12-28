@@ -327,7 +327,7 @@ filter request_id = "<id from the X-Request-ID header>"
 | `rds-cpu-high` / `rds-connections-high` / `rds-storage-low` | CPU > 80 %, > 150 connections, free storage below threshold |
 | `redis-cpu-high` / `redis-memory-low` | CPU > 80 %, freeable memory below threshold |
 
-**Locally**, Prometheus scrapes `/metrics` (request counters and latency histograms labelled by route template, in-flight requests, DB/Redis availability, cache hits/misses). Grafana has a pre-provisioned dashboard, and the alert rules in `monitoring/prometheus/alert_rules.yml` cover P95 latency, 5xx rate, DB down, Redis down, in-flight overload and app down.
+**Locally**, Prometheus scrapes `/metrics` (request counters and latency histograms labelled by route template, in-flight requests, DB/Redis availability, cache hits/misses). All uvicorn workers report into one set of numbers (Prometheus multiprocess mode). Grafana has two pre-provisioned dashboards: **Overview** and **Flash Sale (live)** (orders placed, sold-out answers, answers from Redis without the DB, errors, latency; 2 s refresh). The alert rules in `monitoring/prometheus/alert_rules.yml` cover P95 latency, 5xx rate, DB down, Redis down, in-flight overload and app down.
 
 ### SLOs
 
@@ -437,6 +437,8 @@ scripts/flash-sale.sh                       # local: 50,000 buyers for 100 items
 BUYERS=10000 STOCK=50 scripts/flash-sale.sh # smaller run
 scripts/flash-sale.sh dev                   # AWS dev, through CloudFront, with real Cognito tokens
 ```
+
+The step-by-step live demo (what to run, what to show, what to say, what to do if something fails) is in [`docs/DEMO.md`](docs/DEMO.md).
 
 ### Test setup
 
@@ -590,7 +592,7 @@ terraform -chdir=terraform/bootstrap destroy   # only at the very end: the remot
 ├── load-testing/            locustfile.py (shopping mix), flash-sale.js (k6, 50k buyers), results/
 ├── monitoring/              Prometheus config + alert rules, Grafana provisioning, CloudWatch agent config
 ├── pricing/                 cost_model.py (generates the Pricing tables)
-├── docs/                    RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
+├── docs/                    DEMO (live demo runbook), RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
 ├── incidents/               incident drill catalogue
 ├── nginx/                   local reverse proxy
 ├── .github/workflows/       CI: lint + tests, Terraform validate + scan, Docker build + scan, secret + dependency scan
