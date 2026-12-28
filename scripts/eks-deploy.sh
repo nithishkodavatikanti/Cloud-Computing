@@ -38,7 +38,7 @@ fi
 # --- 2. images ------------------------------------------------------------------------
 log "Creating the ECR repositories"
 tf apply -input=false -auto-approve -target=module.registry -target=aws_ecr_repository.indexer >/dev/null
-API_REPO="$(out ecr_api_url)"; IDX_REPO="$(out ecr_indexer_url)"; REGION="$(out region)"
+API_REPO="$(out ecr_api_url)"; IDX_REPO="$(out ecr_indexer_url)"; REGION="eu-north-1"  # targeted apply does not write outputs that need other modules
 TAG="$(git -C "$REPO_ROOT" rev-parse --short HEAD)$(git -C "$REPO_ROOT" diff --quiet -- app || echo -dirty)"
 log "Building and pushing images ($TAG, linux/amd64)"
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${API_REPO%%/*}" >/dev/null
