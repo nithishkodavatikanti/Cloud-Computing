@@ -8,11 +8,15 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 
-from . import cache, database, stock_gate
+from . import cache, database, order_guard, stock_gate
 from .auth import get_user_role, require_admin, require_customer_or_admin
+from .metrics import ORDER_GUARD
 from .schemas import OrderCreate, OrderOut, StatusUpdate
 
 router = APIRouter(tags=["orders"])
@@ -75,15 +79,55 @@ class _NotEnough(Exception):
         self.product = product
 
 
+def _replay(user_id: str, key: str, body_hash: str, response: Response) -> OrderOut | None:
+    """The order made earlier with this Idempotency-Key, or None."""
+    with database.session_scope() as session:
+        order = session.execute(
+            select(database.Order).where(database.Order.user_id == user_id, database.Order.idempotency_key == key)
+        ).scalar_one_or_none()
+        if order is None:
+            return None
+        if order.request_hash != body_hash:
+            raise HTTPException(status_code=422, detail="Idempotency-Key was already used for a different order")
+        ORDER_GUARD.labels(result="replayed").inc()
+        response.status_code = 200
+        response.headers["Idempotent-Replayed"] = "true"
+        return _to_out(order)
+
+
 @router.post("/orders", status_code=201, response_model=OrderOut)
-def create_order(body: OrderCreate, user: dict[str, Any] = Depends(require_customer_or_admin)):
+def create_order(
+    body: OrderCreate,
+    response: Response,
+    user: dict[str, Any] = Depends(require_customer_or_admin),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+):
     """Place an order. Prices and totals come from the database.
 
+    0. A repeated Idempotency-Key returns the first order (200), never a second
+       one; too many attempts from one customer get 429.
     1. The Redis stock gate reserves the items. When they are gone the buyer
        gets 409 at once and Postgres is never touched (flash-sale path).
     2. Postgres takes the stock with ``UPDATE ... WHERE stock >= n`` in ONE
-       transaction, so even a wrong gate counter cannot oversell.
+       transaction, so even a wrong gate counter cannot oversell. The same
+       transaction checks ``max_per_customer`` and stores the key.
     """
+    user_id = str(user["sub"])
+    body_hash = order_guard.request_hash(body)
+    if idempotency_key is not None:
+        if not order_guard.valid_key(idempotency_key):
+            raise HTTPException(status_code=422, detail="Idempotency-Key must be 8-64 letters, digits or -_:.")
+        earlier = _replay(user_id, idempotency_key, body_hash, response)
+        if earlier is not None:
+            return earlier
+
+    wait = order_guard.rate_limited(user_id)
+    if wait:
+        ORDER_GUARD.labels(result="rate_limited").inc()
+        raise HTTPException(
+            status_code=429, detail="Too many orders, try again shortly", headers={"Retry-After": str(wait)}
+        )
+
     wanted: Counter[int] = Counter()
     for line in body.items:
         wanted[line.productId] += line.quantity
@@ -94,12 +138,20 @@ def create_order(body: OrderCreate, user: dict[str, Any] = Depends(require_custo
         raise HTTPException(status_code=409, detail=f"Only {exc.left} left of this product") from exc
 
     try:
-        result = _place_order(body, user, wanted)
+        result = _place_order(body, user_id, wanted, idempotency_key, body_hash)
     except _NotEnough as exc:
         stock_gate.reset(exc.product.id)  # counter was wrong: re-load it from Postgres
         if reserved:
             stock_gate.release({pid: q for pid, q in wanted.items() if pid != exc.product.id})
         raise HTTPException(status_code=409, detail=f"Only {exc.product.stock} left of {exc.product.name}") from exc
+    except IntegrityError:
+        # Two requests with the same key at the same moment: the other one won.
+        if reserved:
+            stock_gate.release(wanted)
+        earlier = _replay(user_id, idempotency_key, body_hash, response) if idempotency_key else None
+        if earlier is None:
+            raise
+        return earlier
     except BaseException:
         if reserved:
             stock_gate.release(wanted)
@@ -109,7 +161,38 @@ def create_order(body: OrderCreate, user: dict[str, Any] = Depends(require_custo
     return result
 
 
-def _place_order(body: OrderCreate, user: dict[str, Any], wanted: Counter[int]) -> OrderOut:
+def _count_purchase(session, user_id: str, product, quantity: int) -> None:
+    """Add ``quantity`` to what ``user_id`` bought of ``product``, within its limit.
+
+    One atomic upsert, so ten parallel requests from one customer cannot all
+    pass the check: the row lock makes them take turns.
+    """
+    limit = product.max_per_customer
+    if limit is None:
+        return
+    if quantity > limit:
+        raise _OverLimit(product)
+    table = database.PurchaseCount.__table__
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    statement = insert(table).values(user_id=user_id, product_id=product.id, quantity=quantity)
+    statement = statement.on_conflict_do_update(
+        index_elements=[table.c.user_id, table.c.product_id],
+        set_={"quantity": table.c.quantity + quantity},
+        where=table.c.quantity + quantity <= limit,
+    )
+    # RETURNING, because rowcount is not reliable for upserts on every driver.
+    if session.execute(statement.returning(table.c.quantity)).scalar_one_or_none() is None:
+        raise _OverLimit(product)
+
+
+class _OverLimit(Exception):
+    def __init__(self, product) -> None:
+        self.product = product
+
+
+def _place_order(
+    body: OrderCreate, user_id: str, wanted: Counter[int], idempotency_key: str | None, body_hash: str
+) -> OrderOut:
     with database.session_scope() as session:
         products = {
             p.id: p for p in session.execute(select(database.Product).where(database.Product.id.in_(wanted))).scalars()
@@ -133,6 +216,13 @@ def _place_order(body: OrderCreate, user: dict[str, Any], wanted: Counter[int]) 
                 session.rollback()
                 session.refresh(product)
                 raise _NotEnough(product)
+            try:
+                _count_purchase(session, user_id, product, quantity)
+            except _OverLimit as exc:
+                detail = f"Limit is {product.max_per_customer} per customer for {product.name}"
+                session.rollback()
+                ORDER_GUARD.labels(result="over_limit").inc()
+                raise HTTPException(status_code=409, detail=detail) from exc
             price = Decimal(str(product.price)).quantize(Decimal("0.01"))
             subtotal += price * quantity
             items.append(database.OrderItem(product_id=product_id, name=product.name, price=price, quantity=quantity))
@@ -144,7 +234,7 @@ def _place_order(body: OrderCreate, user: dict[str, Any], wanted: Counter[int]) 
         address = body.shippingAddress
         order = database.Order(
             order_number=uuid.uuid4().hex[:20],  # replaced once the id is known
-            user_id=str(user["sub"]),
+            user_id=user_id,
             status="Processing",
             payment_method=body.paymentMethod,
             subtotal=subtotal,
@@ -157,6 +247,8 @@ def _place_order(body: OrderCreate, user: dict[str, Any], wanted: Counter[int]) 
             city=address.city,
             country=address.country,
             items=items,
+            idempotency_key=idempotency_key,
+            request_hash=body_hash,
         )
         session.add(order)
         session.flush()

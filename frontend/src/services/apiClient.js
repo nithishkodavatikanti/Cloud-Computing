@@ -42,10 +42,10 @@ export async function apiGet(path, { params } = {}) {
 }
 
 // POST request with a JSON body.
-export async function apiPost(path, body) {
+export async function apiPost(path, body, extraHeaders = {}) {
   const response = await fetch(`${BASE_URL}${path}`, {
     method: 'POST',
-    headers: await buildHeaders({ 'Content-Type': 'application/json' }),
+    headers: await buildHeaders({ 'Content-Type': 'application/json', ...extraHeaders }),
     body: JSON.stringify(body),
   })
   if (!response.ok) {

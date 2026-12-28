@@ -78,6 +78,10 @@ class Settings:
     redis_socket_timeout_seconds: float = field(default_factory=lambda: _env_float("REDIS_SOCKET_TIMEOUT_SECONDS", 0.5))
     redis_retry_attempts: int = field(default_factory=lambda: _env_int("REDIS_RETRY_ATTEMPTS", 2))
 
+    # Order guard: at most this many order attempts per customer per window (0 = off).
+    order_rate_limit: int = field(default_factory=lambda: _env_int("ORDER_RATE_LIMIT", 20))
+    order_rate_window_seconds: int = field(default_factory=lambda: _env_int("ORDER_RATE_WINDOW_SECONDS", 10))
+
     # HTTP / server
     host: str = field(default_factory=lambda: _env("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8000))

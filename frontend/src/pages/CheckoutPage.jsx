@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import FormField from '../components/FormField.jsx'
 import ProductImage from '../components/ProductImage.jsx'
@@ -9,6 +9,8 @@ import { formatPrice } from '../utils/format.js'
 import { fieldClass } from '../utils/formStyles.js'
 import { COUNTRIES, DEFAULT_COUNTRY, PAYMENT_METHODS } from '../utils/payment.js'
 import { validateCheckout } from '../utils/validation.js'
+
+const newOrderKey = () => crypto.randomUUID()
 
 // The order in which fields appear (the first invalid one gets the keyboard focus)
 const FIELD_ORDER = ['fullName', 'email', 'street', 'postalCode', 'city', 'country']
@@ -30,6 +32,9 @@ export default function CheckoutPage() {
   const [values, setValues] = useState({ ...INITIAL_VALUES, fullName: user?.name || '', email: user?.email || '' })
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
+  // One key per order attempt. A network error keeps it, so pressing the button
+  // again cannot create a second order; an answer from the server starts a new one.
+  const orderKey = useRef(newOrderKey())
   const [submitError, setSubmitError] = useState('')
 
   if (items.length === 0) {
@@ -87,6 +92,7 @@ export default function CheckoutPage() {
         items,
         totals,
         userId: user.id,
+        idempotencyKey: orderKey.current,
         paymentMethod: values.paymentMethod,
         shippingAddress: {
           fullName: values.fullName.trim(),
@@ -101,8 +107,13 @@ export default function CheckoutPage() {
       // replace: the Back button should not return to an empty checkout
       navigate(`/order-confirmation/${order.id}`, { replace: true })
     } catch (error) {
+      if (error.status) orderKey.current = newOrderKey() // the server answered: next try is a new order
       // 409 = not enough stock; the backend says which product.
-      setSubmitError(error.status === 409 && error.detail ? `${error.detail}. Please update your cart.` : 'Your order could not be placed. Please try again.')
+      setSubmitError(error.status === 409 && error.detail
+          ? `${error.detail}. Please update your cart.`
+          : error.status === 429
+            ? 'Too many orders in a short time. Please wait a few seconds and try again.'
+            : 'Your order could not be placed. Please try again.')
       setSubmitting(false)
     }
   }
@@ -251,4 +262,4 @@ export default function CheckoutPage() {
       </div>
     </div>
   )
-}
+}

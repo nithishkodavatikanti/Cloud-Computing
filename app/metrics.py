@@ -82,12 +82,21 @@ STOCK_GATE = Counter(
     registry=REGISTRY,
 )
 
+ORDER_GUARD = Counter(
+    "app_order_guard_total",
+    "Orders stopped or answered early: replayed (same Idempotency-Key), rate_limited, over_limit.",
+    labelnames=("result",),
+    registry=REGISTRY,
+)
+
 # Start the flash-sale series at 0, so dashboards can count exactly from the
 # first sale instead of from whenever a series first appeared.
-for _status in ("201", "409", "500"):
+for _status in ("200", "201", "409", "429", "500"):
     REQUEST_COUNT.labels(method="POST", path="/orders", status=_status)
 for _result in ("reserved", "sold_out", "bypass"):
     STOCK_GATE.labels(result=_result)
+for _result in ("replayed", "rate_limited", "over_limit"):
+    ORDER_GUARD.labels(result=_result)
 
 
 def metrics_response() -> tuple[bytes, str]:

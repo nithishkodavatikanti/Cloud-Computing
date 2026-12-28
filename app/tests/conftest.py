@@ -38,6 +38,13 @@ class FakeRedis:
         for key in keys:
             self.store.pop(key, None)
 
+    def incr(self, key: str) -> int:
+        self.store[key] = str(int(self.store.get(key, "0")) + 1)
+        return int(self.store[key])
+
+    def expire(self, key: str, ttl: int) -> bool:
+        return key in self.store
+
     def ping(self) -> bool:
         return True
 
