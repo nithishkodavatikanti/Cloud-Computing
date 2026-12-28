@@ -6,7 +6,7 @@
   "timezone": "browser",
   "refresh": "2s",
   "time": {
-    "from": "now-5m",
+    "from": "now-15m",
     "to": "now"
   },
   "tags": [
@@ -17,8 +17,8 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Orders placed",
-      "description": "Successful purchases in the selected time range. Must equal the stock.",
+      "title": "Orders placed (in time range)",
+      "description": "Successful purchases in the selected time range. Must equal the stock. Counts only the selected time range: older sales drop out of the window.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -65,8 +65,8 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Turned away: sold out",
-      "description": "Buyers who got 409 Sold out.",
+      "title": "Turned away: sold out (in time range)",
+      "description": "Buyers who got 409 Sold out. Counts only the selected time range: older sales drop out of the window.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -113,8 +113,8 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Answered by Redis, DB untouched",
-      "description": "Sold-out answers from the Redis stock gate, without any database query.",
+      "title": "Answered by Redis, DB untouched (in time range)",
+      "description": "Sold-out answers from the Redis stock gate, without any database query. Counts only the selected time range: older sales drop out of the window.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -161,8 +161,8 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Errors (5xx)",
-      "description": "Must stay 0.",
+      "title": "Errors (5xx) (in time range)",
+      "description": "Must stay 0. Counts only the selected time range: older sales drop out of the window.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

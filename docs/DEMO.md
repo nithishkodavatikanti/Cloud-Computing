@@ -17,7 +17,7 @@ How to demo CloudShop live, from start to finish, with nothing but this reposito
 | 4. Fresh catalogue | `scripts/seed-products.sh` → `y` | `40 products: Books 8, Electronics 8, …` |
 | 5. Warm-up run (downloads k6 the first time) | `make flash-sale BUYERS=5000` → `y` | `PASS: no overselling, no errors.` |
 | 6. Open the browser tabs | `make demo-open` | shop, Grafana, Prometheus |
-| 7. Grafana | log in `admin` / `admin`, keep the **CloudShop - Flash Sale (live)** dashboard open, time range **Last 5 minutes** | panels refresh every 2 s |
+| 7. Grafana | log in `admin` / `admin`, keep the **CloudShop - Flash Sale (live)** dashboard open, time range **Last 15 minutes**, refresh **2s** | panels refresh every 2 s |
 | 8. Close heavy apps | browsers with many tabs, video calls on the same laptop | a load test needs all CPU cores |
 
 Demo logins (local stack only):
@@ -130,7 +130,8 @@ scripts/aws-destroy.sh dev                    # ALWAYS at the end: stops the cos
 | `network cloud-computing_sre-net not found` | The stack is not running: `make up` |
 | k6 `could not set stock: 401/403` | Local: the app is not in demo mode; check `docker compose ps`. AWS: tokens expired after 1 h, so run again |
 | `FAIL` with `p(95)` above 2000 ms but 100 sold, 0 errors | The laptop is busy (other apps). Correctness still holds; rerun, or allow more with `P95_MS=5000` |
-| Grafana panels empty | Time range "Last 5 minutes", wait 5 s; check http://localhost:9090/targets shows `fastapi` **UP** |
+| Counters drop back to 0 after a while | Normal: they count sales *in the selected time range*. Widen it (e.g. Last 1 hour) or run the sale again |
+| Grafana panels empty | Time range "Last 15 minutes", wait 5 s; check http://localhost:9090/targets shows `fastapi` **UP** |
 | Product page still shows stock | Refresh; product data is cached for at most 30 s and cleared after every order |
 | Anything else | `make down && make up`, then `make flash-sale BUYERS=5000` |
 
