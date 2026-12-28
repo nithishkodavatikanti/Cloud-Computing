@@ -16,8 +16,10 @@ from sqlalchemy.exc import IntegrityError
 
 from . import cache, database, order_guard, stock_gate
 from .auth import get_user_role, require_admin, require_customer_or_admin
+from .config import settings
 from .metrics import ORDER_GUARD
 from .schemas import OrderCreate, OrderOut, StatusUpdate
+from .stores import events
 
 router = APIRouter(tags=["orders"])
 
@@ -79,7 +81,7 @@ class _NotEnough(Exception):
         self.product = product
 
 
-def _replay(user_id: str, key: str, body_hash: str, response: Response) -> OrderOut | None:
+def _replay(user_id: str, key: str, body_hash: str | None, response: Response) -> OrderOut | None:
     """The order made earlier with this Idempotency-Key, or None."""
     with database.session_scope() as session:
         order = session.execute(
@@ -113,7 +115,7 @@ def create_order(
        transaction checks ``max_per_customer`` and stores the key.
     """
     user_id = str(user["sub"])
-    body_hash = order_guard.request_hash(body)
+    body_hash = order_guard.request_hash(body) if idempotency_key is not None else None
     if idempotency_key is not None:
         if not order_guard.valid_key(idempotency_key):
             raise HTTPException(status_code=422, detail="Idempotency-Key must be 8-64 letters, digits or -_:.")
@@ -121,19 +123,23 @@ def create_order(
         if earlier is not None:
             return earlier
 
-    wait = order_guard.rate_limited(user_id)
-    if wait:
-        ORDER_GUARD.labels(result="rate_limited").inc()
-        raise HTTPException(
-            status_code=429, detail="Too many orders, try again shortly", headers={"Retry-After": str(wait)}
-        )
-
     wanted: Counter[int] = Counter()
     for line in body.items:
         wanted[line.productId] += line.quantity
 
     try:
-        reserved = stock_gate.reserve(wanted, _load_stock)
+        reserved = stock_gate.reserve(
+            wanted,
+            _load_stock,
+            buyer=user_id,
+            rate_limit=settings.order_rate_limit,
+            window=settings.order_rate_window_seconds,
+        )
+    except stock_gate.RateLimited as exc:
+        ORDER_GUARD.labels(result="rate_limited").inc()
+        raise HTTPException(
+            status_code=429, detail="Too many orders, try again shortly", headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
     except stock_gate.SoldOut as exc:
         raise HTTPException(status_code=409, detail=f"Only {exc.left} left of this product") from exc
 
@@ -158,6 +164,8 @@ def create_order(
         raise
 
     cache.invalidate_products(*wanted)  # stock changed
+    for product_id in wanted:
+        events.record(product_id, "order", user_id)
     return result
 
 
@@ -191,7 +199,7 @@ class _OverLimit(Exception):
 
 
 def _place_order(
-    body: OrderCreate, user_id: str, wanted: Counter[int], idempotency_key: str | None, body_hash: str
+    body: OrderCreate, user_id: str, wanted: Counter[int], idempotency_key: str | None, body_hash: str | None
 ) -> OrderOut:
     with database.session_scope() as session:
         products = {

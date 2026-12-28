@@ -7,7 +7,7 @@
 # Logs:   make logs
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16 # PostgreSQL 16 with the pgvector extension (embeddings)
     environment:
       POSTGRES_USER: shop
       POSTGRES_PASSWORD: shop
@@ -35,6 +35,73 @@ services:
       retries: 5
     networks: [sre-net]
 
+  # --- Extra stores. Each has one job; the shop keeps working without any of them.
+  elasticsearch: # fuzzy product search
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false" # local only; OpenSearch on AWS uses HTTPS + IAM
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks: [sre-net]
+    restart: unless-stopped
+
+  mongo: # reviews as JSON documents
+    image: mongo:7
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [sre-net]
+    restart: unless-stopped
+
+  cassandra: # product events, heavy writes
+    image: cassandra:5.0
+    environment:
+      MAX_HEAP_SIZE: 1G
+      HEAP_NEWSIZE: 200M
+      CASSANDRA_CLUSTER_NAME: cloudshop
+    ports:
+      - "127.0.0.1:9042:9042"
+    volumes:
+      - cassandradata:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    networks: [sre-net]
+    restart: unless-stopped
+
+  indexer: # embeddings into pgvector + keeps the search index in line with Postgres
+    build:
+      context: ./app
+      dockerfile: indexer.Dockerfile
+    environment:
+      ENVIRONMENT: local
+      DATABASE_URL: postgresql+psycopg://shop:shop@postgres:5432/shop
+      SEARCH_URL: http://elasticsearch:9200
+      VECTORS_ENABLED: "true"
+      INDEXER_INTERVAL_SECONDS: "30"
+      STORE_TIMEOUT_SECONDS: "5"
+    depends_on:
+      postgres: { condition: service_healthy }
+      app: { condition: service_started }
+    networks: [sre-net]
+    restart: unless-stopped
+
   app:
     build:
       context: ./app
@@ -56,9 +123,18 @@ services:
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:5173}
       # Demo login for local use. Ignored as soon as real Cognito values are set.
       DEV_AUTH: ${DEV_AUTH:-true}
+      # Extra stores (leave empty to turn one off)
+      SEARCH_URL: http://elasticsearch:9200
+      MONGO_URL: mongodb://mongo:27017
+      CASSANDRA_HOSTS: cassandra
+      VECTORS_ENABLED: "true"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      # Started, not healthy: the app must come up even if these are slow or down.
+      elasticsearch: { condition: service_started }
+      mongo: { condition: service_started }
+      cassandra: { condition: service_started }
     expose: ["8000"]
     networks: [sre-net]
     restart: unless-stopped
@@ -137,5 +213,7 @@ networks:
 
 volumes:
   pgdata:
+  mongodata:
+  cassandradata:
   promdata:
   grafdata:

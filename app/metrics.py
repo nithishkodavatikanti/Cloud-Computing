@@ -77,7 +77,8 @@ CACHE_MISSES = Counter(
 
 STOCK_GATE = Counter(
     "app_stock_gate_total",
-    "Order attempts at the Redis stock gate: reserved, sold_out (answered without the DB) or bypass (Redis down).",
+    "Order attempts at the Redis stock gate: reserved, sold_out (answered without the DB), "
+    "rate_limited or bypass (Redis down).",
     labelnames=("result",),
     registry=REGISTRY,
 )
@@ -89,12 +90,36 @@ ORDER_GUARD = Counter(
     registry=REGISTRY,
 )
 
+STORE_AVAILABLE = Gauge(
+    "app_store_available",
+    "1 if an optional store (search, reviews, events, vectors) answered its last call, 0 if it failed.",
+    labelnames=("store",),
+    multiprocess_mode="mostrecent",
+    registry=REGISTRY,
+)
+
+STORE_ERRORS = Counter(
+    "app_store_errors_total",
+    "Failed calls to optional stores; each one opens that store's circuit breaker.",
+    labelnames=("store", "op"),
+    registry=REGISTRY,
+)
+
+EVENTS = Counter(
+    "app_events_total",
+    "Product events by result: written (Cassandra) or dropped (store down).",
+    labelnames=("result",),
+    registry=REGISTRY,
+)
+
 # Start the flash-sale series at 0, so dashboards can count exactly from the
 # first sale instead of from whenever a series first appeared.
 for _status in ("200", "201", "409", "429", "500"):
     REQUEST_COUNT.labels(method="POST", path="/orders", status=_status)
-for _result in ("reserved", "sold_out", "bypass"):
+for _result in ("reserved", "sold_out", "rate_limited", "bypass"):
     STOCK_GATE.labels(result=_result)
+for _result in ("written", "dropped"):
+    EVENTS.labels(result=_result)
 for _result in ("replayed", "rate_limited", "over_limit"):
     ORDER_GUARD.labels(result=_result)
 

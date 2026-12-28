@@ -7,7 +7,6 @@ import dataclasses
 import pytest
 from redis.exceptions import RedisError
 
-import app.order_guard as order_guard
 import app.order_routes as order_routes
 from app.stock_gate import key as gate_key
 from app.tests.test_shop import ADDRESS, NEW, login, stock  # noqa: F401  (login is a fixture)
@@ -101,7 +100,7 @@ def test_limit_per_customer(client, login, product, fake_redis):  # noqa: F811
 @pytest.fixture()
 def limit(monkeypatch):
     def _set(n):
-        monkeypatch.setattr(order_guard, "settings", dataclasses.replace(order_guard.settings, order_rate_limit=n))
+        monkeypatch.setattr(order_routes, "settings", dataclasses.replace(order_routes.settings, order_rate_limit=n))
 
     return _set
 
@@ -124,6 +123,6 @@ def test_rate_limit_is_skipped_when_redis_is_down(client, product, limit, fake_r
     def broken(*_args, **_kwargs):
         raise RedisError("down")
 
-    monkeypatch.setattr(fake_redis, "incr", broken)
+    monkeypatch.setattr(fake_redis, "eval", broken)
     assert place(client, pid).status_code == 201
     assert place(client, pid).status_code == 201

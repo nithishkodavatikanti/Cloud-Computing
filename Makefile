@@ -1,4 +1,4 @@
-.PHONY: help flash-sale demo-open aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean
+.PHONY: help flash-sale demo-open aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean db-reindex stores
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
@@ -66,6 +66,12 @@ flash-sale: ## Flash sale: BUYERS (50000) try to buy STOCK (100) of one product 
 
 demo-open: ## Open the shop, the live flash-sale dashboard and Prometheus in the browser
 	@open http://localhost:5173 http://localhost:3000/d/cloudshop-flash-sale http://localhost:9090/targets
+
+db-reindex: ## Rebuild Postgres indexes (once, after the switch to the pgvector image)
+	@docker compose exec -T postgres psql -U shop -d shop -c 'REINDEX DATABASE shop;'
+
+stores: ## Show which extra stores are up (search, reviews, events, vectors)
+	@curl -s localhost:8080/health | python3 -c 'import sys,json; print(json.load(sys.stdin)["stores"])'
 
 recover: ## Recover a service (SVC=app|redis|postgres|all)
 	@bash scripts/service-recovery.sh $(or $(SVC),all)

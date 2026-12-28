@@ -100,6 +100,7 @@ class HealthStatus(BaseModel):
     status: str
     database: str
     redis: str
+    stores: dict[str, str] = Field(default_factory=dict)
     version: str
     environment: str
 

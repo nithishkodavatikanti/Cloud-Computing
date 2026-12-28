@@ -17,6 +17,7 @@ If Redis is down the gate is skipped and orders go straight to Postgres.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Mapping
 
 from redis.exceptions import RedisError
@@ -29,16 +30,28 @@ logger = logging.getLogger(settings.app_name)
 
 GATE_TTL_SECONDS = 300  # counters re-load from Postgres at least every 5 minutes
 
-# KEYS = gate keys, ARGV = quantities (same order).
-# Returns {1} reserved, {0, i, left} not enough of KEYS[i], {-1, i} KEYS[i] not loaded.
+# KEYS[1] = this window's rate-limit hash, KEYS[2..] = gate keys.
+# ARGV[1] = rate limit (0 = no check), ARGV[2] = window seconds, ARGV[3] = buyer,
+# ARGV[4..] = quantities.
+# Returns {1} reserved, {0, i, left} not enough of product i, {-1, i} product i
+# not loaded, {-2, ttl} buyer over the rate limit.
+# The rate limit lives in the same script so a flash-sale attempt costs ONE
+# Redis round trip, and all buyers share ONE hash per window: a key with its
+# own expiry per buyer (25,000 in a sale) cost about 15 % of the throughput.
 _RESERVE = """
-for i, key in ipairs(KEYS) do
-  local left = redis.call('GET', key)
-  if not left then return {-1, i} end
-  if tonumber(left) < tonumber(ARGV[i]) then return {0, i, tonumber(left)} end
+local limit = tonumber(ARGV[1])
+if limit > 0 then
+  local count = redis.call('HINCRBY', KEYS[1], ARGV[3], 1)
+  if count == 1 and redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+  if count > limit then return {-2, redis.call('TTL', KEYS[1])} end
 end
-for i, key in ipairs(KEYS) do
-  redis.call('DECRBY', key, ARGV[i])
+for i = 2, #KEYS do
+  local left = redis.call('GET', KEYS[i])
+  if not left then return {-1, i - 1} end
+  if tonumber(left) < tonumber(ARGV[i + 2]) then return {0, i - 1, tonumber(left)} end
+end
+for i = 2, #KEYS do
+  redis.call('DECRBY', KEYS[i], ARGV[i + 2])
 end
 return {1}
 """
@@ -53,6 +66,12 @@ return 1
 """
 
 
+class RateLimited(Exception):
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"Rate limited for {retry_after} s")
+        self.retry_after = retry_after
+
+
 class SoldOut(Exception):
     def __init__(self, product_id: int, left: int) -> None:
         super().__init__(f"Only {left} left of product {product_id}")
@@ -64,12 +83,14 @@ def key(product_id: int) -> str:
     return f"stock:gate:{product_id}"
 
 
-def reserve(wanted: Mapping[int, int], load_stock) -> bool:
+def reserve(wanted: Mapping[int, int], load_stock, buyer: str = "", rate_limit: int = 0, window: int = 10) -> bool:
     """Reserve ``wanted`` ({product_id: quantity}) in Redis.
 
     ``load_stock(ids)`` returns {product_id: stock} from Postgres for counters
     that are not loaded yet. Returns True when reserved, False when Redis is
-    unavailable (the caller then relies on Postgres alone). Raises SoldOut.
+    unavailable (the caller then relies on Postgres alone). Raises SoldOut,
+    or RateLimited when ``buyer`` made more than ``rate_limit`` attempts in
+    the current ``window``.
     """
     client = cache.get_client()
     if client is None:
@@ -78,9 +99,15 @@ def reserve(wanted: Mapping[int, int], load_stock) -> bool:
     ids = sorted(wanted)
     keys = [key(pid) for pid in ids]
     quantities = [wanted[pid] for pid in ids]
+    limit = rate_limit if buyer else 0
+    rate_key = f"ratelimit:orders:{int(time.time()) // window}"
     try:
         for _ in range(3):
-            result = client.eval(_RESERVE, len(keys), *keys, *quantities)
+            result = client.eval(_RESERVE, len(keys) + 1, rate_key, *keys, limit, window, buyer or "-", *quantities)
+            limit = 0  # a retry after loading counters is the same attempt
+            if result[0] == -2:
+                STOCK_GATE.labels(result="rate_limited").inc()
+                raise RateLimited(max(1, int(result[1])))
             if result[0] == 1:
                 STOCK_GATE.labels(result="reserved").inc()
                 return True
