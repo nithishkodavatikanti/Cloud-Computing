@@ -97,7 +97,14 @@ export async function getBestSellers(limit = 4) {
 
 // Other products from the same category, for the "Related products" section
 export async function getRelatedProducts(product, limit = 4) {
-  if (!USE_MOCK) return (await getProducts({ category: product.category, pageSize: limit + 1 })).items.filter((p) => p.id !== product.id).slice(0, limit)
+  if (!USE_MOCK) {
+    // Nearest neighbours by embedding (pgvector); the backend falls back to the same category.
+    try {
+      return (await apiGet(`/products/${product.id}/similar`, { params: { limit } })).items
+    } catch {
+      return (await getProducts({ category: product.category, pageSize: limit + 1 })).items.filter((p) => p.id !== product.id).slice(0, limit)
+    }
+  }
   await wait()
   return mockProducts.filter((p) => p.category === product.category && p.id !== product.id).slice(0, limit)
 }
