@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select, text
 
-from . import database
+from . import cloud_events, database
 from .auth import require_admin, require_customer_or_admin
 from .config import settings
 from .schemas import MAX_INT, Product
@@ -190,10 +190,11 @@ def request_code(body: CodeRequest):
         raise HTTPException(status_code=429, detail="Too many codes, try again in 15 minutes") from exc
     except redis_features.Unavailable as exc:
         raise HTTPException(status_code=503, detail="Codes are unavailable right now") from exc
-    # No mail service yet: locally the code goes to the log, elsewhere only the fact.
     extra = {"email": body.email.lower()}
-    if settings.environment == "local":
-        extra["code"] = code
+    # AWS: a Lambda emails the code through SES. Locally the code goes to the log.
+    if not cloud_events.publish("OtpRequested", {"email": body.email.lower(), "code": code}):
+        if settings.environment == "local":
+            extra["code"] = code
     logger.info("otp.sent", extra=extra)
     # Same answer whether or not the email has orders, so nobody can probe for customers.
     return {"status": "If this email has orders, a code is on its way."}

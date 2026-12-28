@@ -92,6 +92,12 @@ class Settings:
     vectors_enabled: bool = field(default_factory=lambda: _env_bool("VECTORS_ENABLED", False))  # pgvector
     store_timeout_seconds: float = field(default_factory=lambda: _env_float("STORE_TIMEOUT_SECONDS", 0.5))
 
+    # AWS serverless side (empty locally): EventBridge bus and the key the
+    # fulfilment workflow uses to update order status.
+    event_bus_name: str = field(default_factory=lambda: _env("EVENT_BUS_NAME", ""))
+    aws_region: str = field(default_factory=lambda: _env("AWS_REGION", ""))
+    service_key: str = field(default_factory=lambda: _env("SERVICE_KEY", ""))
+
     # HTTP / server
     host: str = field(default_factory=lambda: _env("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8000))

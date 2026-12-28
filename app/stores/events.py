@@ -65,13 +65,20 @@ def connect() -> bool:
         if _session is not None:
             return True
         try:
-            from cassandra.cluster import Cluster
+            from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile
+            from cassandra.policies import DCAwareRoundRobinPolicy, TokenAwarePolicy
 
             keyspace = settings.cassandra_keyspace
+            # Token-aware: each write goes straight to a replica that owns the partition.
+            profile = ExecutionProfile(
+                load_balancing_policy=TokenAwarePolicy(DCAwareRoundRobinPolicy(local_dc="datacenter1")),
+                request_timeout=2,
+            )
             cluster = Cluster(
                 [h.strip() for h in settings.cassandra_hosts.split(",") if h.strip()],
                 connect_timeout=2,
                 protocol_version=4,
+                execution_profiles={EXEC_PROFILE_DEFAULT: profile},
             )
             session = cluster.connect()
             _schema(session, keyspace)

@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
-from . import cache, database, order_guard, stock_gate
+from . import cache, cloud_events, database, order_guard, stock_gate
 from .auth import get_user_role, require_admin, require_customer_or_admin
 from .config import settings
 from .metrics import ORDER_GUARD
@@ -166,6 +166,16 @@ def create_order(
     cache.invalidate_products(*wanted)  # stock changed
     for product_id in wanted:
         events.record(product_id, "order", user_id)
+    # Starts the fulfilment workflow on AWS (Step Functions); a no-op locally.
+    cloud_events.publish(
+        "OrderPlaced",
+        {
+            "orderNumber": result.id,
+            "email": result.shippingAddress.email,
+            "total": result.total,
+            "items": len(result.items),
+        },
+    )
     return result
 
 
@@ -295,4 +305,28 @@ def set_status(order_number: str, body: StatusUpdate, _user: dict[str, Any] = De
         order.status = body.status
         session.commit()
         session.refresh(order)
+        return _to_out(order)
+
+
+@router.put("/internal/orders/{order_number}/status", response_model=OrderOut, include_in_schema=False)
+def service_set_status(order_number: str, body: StatusUpdate, x_service_key: str = Header("", alias="X-Service-Key")):
+    """Status updates from the AWS fulfilment workflow (Step Functions Lambdas).
+
+    Authenticated with a shared key from Secrets Manager instead of a user
+    token. Off (404) when no key is configured, as in local runs.
+    """
+    import hmac
+
+    if not settings.service_key:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not hmac.compare_digest(x_service_key, settings.service_key):
+        raise HTTPException(status_code=401, detail="Wrong service key")
+    with database.session_scope() as session:
+        order = _find(session, order_number, lock=True)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found")
+        if order.status != "Cancelled":  # a cancelled order is never shipped
+            order.status = body.status
+            session.commit()
+            session.refresh(order)
         return _to_out(order)

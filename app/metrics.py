@@ -112,6 +112,13 @@ EVENTS = Counter(
     registry=REGISTRY,
 )
 
+CLOUD_EVENTS = Counter(
+    "app_cloud_events_total",
+    "Business events published to Amazon EventBridge, by type and result (sent or failed).",
+    labelnames=("type", "result"),
+    registry=REGISTRY,
+)
+
 # Start the flash-sale series at 0, so dashboards can count exactly from the
 # first sale instead of from whenever a series first appeared.
 for _status in ("200", "201", "409", "429", "500"):

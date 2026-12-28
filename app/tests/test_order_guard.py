@@ -126,3 +126,29 @@ def test_rate_limit_is_skipped_when_redis_is_down(client, product, limit, fake_r
     monkeypatch.setattr(fake_redis, "eval", broken)
     assert place(client, pid).status_code == 201
     assert place(client, pid).status_code == 201
+
+
+# --- AWS fulfilment hooks -----------------------------------------------------
+def test_order_publishes_an_event(client, product, monkeypatch):
+    import app.cloud_events as cloud_events
+
+    sent = []
+    monkeypatch.setattr(cloud_events, "settings", dataclasses.replace(cloud_events.settings, event_bus_name="bus"))
+    monkeypatch.setattr(cloud_events, "_pool", type("Now", (), {"submit": lambda _s, fn, *a: sent.append(a)})())
+    pid = product(stock=5)
+    r = place(client, pid)
+    assert len(sent) == 1
+    detail_type, detail = sent[0]
+    assert detail_type == "OrderPlaced"
+    assert detail["orderNumber"] == r.json()["id"] and detail["email"] == "max@example.com"
+
+
+def test_service_key_updates_status(client, product, monkeypatch):
+    pid = product(stock=5)
+    number = place(client, pid).json()["id"]
+    url = f"/internal/orders/{number}/status"
+    assert client.put(url, json={"status": "Shipped"}).status_code == 404  # off without a key
+    monkeypatch.setattr(order_routes, "settings", dataclasses.replace(order_routes.settings, service_key="k" * 32))
+    assert client.put(url, json={"status": "Shipped"}, headers={"X-Service-Key": "wrong"}).status_code == 401
+    r = client.put(url, json={"status": "Shipped"}, headers={"X-Service-Key": "k" * 32})
+    assert r.json()["status"] == "Shipped"
