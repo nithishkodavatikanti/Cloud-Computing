@@ -1,4 +1,4 @@
-.PHONY: help flash-sale demo-open aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean db-reindex stores k8s-up k8s-deploy k8s-status k8s-down
+.PHONY: help flash-sale demo-open aws-deploy aws-destroy pricing up down restart logs ps validate lint test tf-validate tf-plan tf-apply tf-destroy health backup restore loadtest recover clean db-reindex stores k8s-up k8s-deploy k8s-status k8s-down eks-up eks-down eks-kubeconfig
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
@@ -61,7 +61,7 @@ restore: ## Restore local DB (FILE=path)
 loadtest: ## Run Locust load test (HOST=<api_base_url> for AWS)
 	@bash scripts/load-test.sh 200 10 10m $(or $(HOST),http://nginx:80)
 
-flash-sale: ## Flash sale: BUYERS (50000) try to buy STOCK (100) of one product (TARGET=local|k8s|dev)
+flash-sale: ## Flash sale: BUYERS (50000) try to buy STOCK (100) of one product (TARGET=local|k8s|dev|eks)
 	@BUYERS=$(or $(BUYERS),50000) STOCK=$(or $(STOCK),100) P95_MS=$(or $(P95_MS),2000) bash scripts/flash-sale.sh $(or $(TARGET),local)
 
 demo-open: ## Open the shop, the live flash-sale dashboard and Prometheus in the browser
@@ -78,6 +78,15 @@ k8s-status: ## Nodes, pods and the autoscaler of the local cluster
 
 k8s-down: ## Delete the local Kubernetes cluster
 	@bash scripts/k8s-local.sh down
+
+eks-up: ## Deploy to Amazon EKS + EventBridge/Step Functions/Lambda (costs ~$0.40/h until eks-down)
+	@bash scripts/eks-deploy.sh
+
+eks-down: ## Destroy the EKS environment (stops the costs)
+	@bash scripts/eks-destroy.sh
+
+eks-kubeconfig: ## Write .kube/eks-config for kubectl access to the EKS cluster
+	@bash scripts/eks-kubeconfig.sh
 
 db-reindex: ## Rebuild Postgres indexes (once, after the switch to the pgvector image)
 	@docker compose exec -T postgres psql -U shop -d shop -c 'REINDEX DATABASE shop;'

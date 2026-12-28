@@ -12,10 +12,11 @@
 # Needs AWS credentials for the account (same as aws-deploy.sh).
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
+export PATH="$REPO_ROOT/scripts/bin:$PATH" # container wrappers if aws/terraform are not installed
 require_cmd aws terraform python3
 
 ENV="${1:-dev}"
-case "$ENV" in dev | prod) ;; *) die "usage: test-users.sh [dev|prod]" ;; esac
+case "$ENV" in dev | prod | eks) ;; *) die "usage: test-users.sh [dev|prod|eks]" ;; esac
 TF="$REPO_ROOT/terraform/environments/$ENV"
 POOL="$(terraform -chdir="$TF" output -raw cognito_user_pool_id)"
 CLIENT="$(terraform -chdir="$TF" output -raw cognito_user_pool_client_id)"

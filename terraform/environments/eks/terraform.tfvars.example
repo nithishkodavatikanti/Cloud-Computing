@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars. Nothing here is secret.
+region       = "eu-north-1"
+alert_email  = "you@example.com"   # alarms + failed order workflows
+sender_email = ""                  # SES sender; SES emails it a verification link

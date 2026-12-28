@@ -33,19 +33,20 @@ case "$TARGET" in
     TOKEN=""
     ADMIN="demo:flash-admin:admin"
     ;;
-  dev)
+  dev | eks)
+    export PATH="$REPO_ROOT/scripts/bin:$PATH"
     require_cmd terraform
     if [ -z "${CUSTOMER_TOKEN:-}" ] || [ -z "${ADMIN_TOKEN:-}" ]; then
       log "Getting Cognito access tokens for the test users"
-      exports="$("$REPO_ROOT/scripts/test-users.sh" dev)" || die "Could not get Cognito tokens (AWS credentials? deployed?)."
+      exports="$("$REPO_ROOT/scripts/test-users.sh" "$TARGET")" || die "Could not get Cognito tokens (AWS credentials? deployed?)."
       eval "$exports"
     fi
     NETWORK=()
-    URL="$(terraform -chdir="$REPO_ROOT/terraform/environments/dev" output -raw api_base_url)"
+    URL="$(terraform -chdir="$REPO_ROOT/terraform/environments/$TARGET" output -raw api_base_url)"
     TOKEN="$CUSTOMER_TOKEN"
     ADMIN="$ADMIN_TOKEN"
     ;;
-  *) die "usage: flash-sale.sh [local | k8s | dev]" ;;
+  *) die "usage: flash-sale.sh [local | k8s | dev | eks]" ;;
 esac
 
 BUYERS="${BUYERS:-50000}"
@@ -55,7 +56,7 @@ confirm "Send $BUYERS purchase attempts to $URL (this resets the product's stock
 mkdir -p "$REPO_ROOT/load-testing/results"
 OUT="$REPO_ROOT/load-testing/results/flash-sale-$TARGET-$(date +%Y%m%d-%H%M%S).txt"
 log "Running k6, results go to ${OUT#"$REPO_ROOT"/}"
-[ "$TARGET" != dev ] && log "Live dashboard: http://localhost:3000/d/cloudshop-flash-sale (Grafana, admin/admin)"
+case "$TARGET" in local | k8s) log "Live dashboard: http://localhost:3000/d/cloudshop-flash-sale (Grafana, admin/admin)" ;; esac
 
 docker run --rm "${NETWORK[@]+"${NETWORK[@]}"}" --ulimit nofile=65535 \
   -v "$REPO_ROOT/load-testing:/lt:ro" \

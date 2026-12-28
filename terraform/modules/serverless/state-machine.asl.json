@@ -1,0 +1,60 @@
+{
+  "Comment": "CloudShop order fulfilment: confirmation email, shipped, delivered. Started by the OrderPlaced event.",
+  "StartAt": "SendConfirmation",
+  "States": {
+    "SendConfirmation": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${send_email_arn}",
+        "Payload": {
+          "kind": "order_confirmation",
+          "orderNumber.$": "$.detail.orderNumber",
+          "email.$": "$.detail.email",
+          "total.$": "$.detail.total"
+        }
+      },
+      "Retry": [
+        { "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.TaskFailed"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2 }
+      ],
+      "ResultPath": null,
+      "Next": "Packing"
+    },
+    "Packing": { "Type": "Wait", "Seconds": ${ship_after_seconds}, "Next": "MarkShipped" },
+    "MarkShipped": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${update_status_arn}",
+        "Payload": { "orderNumber.$": "$.detail.orderNumber", "status": "Shipped" }
+      },
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 5, "MaxAttempts": 4, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "AlertTeam" }],
+      "ResultPath": null,
+      "Next": "InTransit"
+    },
+    "InTransit": { "Type": "Wait", "Seconds": ${deliver_after_seconds}, "Next": "MarkDelivered" },
+    "MarkDelivered": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${update_status_arn}",
+        "Payload": { "orderNumber.$": "$.detail.orderNumber", "status": "Delivered" }
+      },
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 5, "MaxAttempts": 4, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "AlertTeam" }],
+      "End": true
+    },
+    "AlertTeam": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${alert_topic_arn}",
+        "Subject": "CloudShop: order fulfilment failed",
+        "Message.$": "States.Format('Order {} could not be updated: {}', $.detail.orderNumber, $.error.Cause)"
+      },
+      "Next": "Failed"
+    },
+    "Failed": { "Type": "Fail", "Error": "FulfilmentFailed" }
+  }
+}

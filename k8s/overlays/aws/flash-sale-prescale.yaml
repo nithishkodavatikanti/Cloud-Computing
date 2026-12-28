@@ -1,0 +1,65 @@
+# The HPA reacts to CPU within ~30 s, but a flash sale peaks in seconds. For a
+# planned sale, raise the floor beforehand and drop it afterwards:
+#   kubectl -n cloudshop patch hpa api -p '{"spec":{"minReplicas":5}}'
+# These CronJobs do that on a schedule (suspended until a sale is planned:
+#   kubectl -n cloudshop patch cronjob flash-sale-scale-up -p '{"spec":{"suspend":false}}').
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hpa-scheduler
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hpa-scheduler
+rules:
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    resourceNames: [api]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hpa-scheduler
+subjects:
+  - { kind: ServiceAccount, name: hpa-scheduler }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: hpa-scheduler }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: flash-sale-scale-up
+spec:
+  schedule: "50 17 * * *" # 10 minutes before an 18:00 sale (UTC)
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: hpa-scheduler
+          restartPolicy: OnFailure
+          securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+          containers:
+            - name: kubectl
+              image: registry.k8s.io/kubectl:v1.36.0
+              args: ["patch", "hpa", "api", "-p", '{"spec":{"minReplicas":5}}']
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: flash-sale-scale-down
+spec:
+  schedule: "30 18 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: hpa-scheduler
+          restartPolicy: OnFailure
+          securityContext: { runAsNonRoot: true, runAsUser: 65532 }
+          containers:
+            - name: kubectl
+              image: registry.k8s.io/kubectl:v1.36.0
+              args: ["patch", "hpa", "api", "-p", '{"spec":{"minReplicas":2}}']
