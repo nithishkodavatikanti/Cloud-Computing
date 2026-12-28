@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ProductImage from '../components/ProductImage.jsx'
 import ProductSection from '../components/ProductSection.jsx'
 import QuantitySelector from '../components/QuantitySelector.jsx'
+import Reviews from '../components/Reviews.jsx'
 import { useCart } from '../hooks/useCart.js'
 import { ReturnIcon, TruckIcon } from '../components/icons.jsx'
 import { FREE_SHIPPING_THRESHOLD, formatPrice, formatWholePrice } from '../utils/format.js'
 import { LOW_STOCK } from '../utils/stock.js'
 import { getProductById, getRelatedProducts } from '../services/productService.js'
 import { useAsync } from '../hooks/useAsync.js'
+import { trackEvent } from '../services/reviewService.js'
 
 function DetailSkeleton() {
   return (
@@ -30,6 +32,11 @@ function ProductDetails({ id }) {
   const [quantity, setQuantity] = useState(1)
   const [message, setMessage] = useState('')
   const { addItem } = useCart()
+  const productId = product?.id
+
+  useEffect(() => {
+    if (productId) trackEvent(productId, 'view') // counted in Cassandra for the admin analytics
+  }, [productId])
 
   if (loading) {
     return (
@@ -102,6 +109,7 @@ function ProductDetails({ id }) {
                 disabled={soldOut}
                 onClick={() => {
                   const result = addItem(product, quantity)
+                  if (result.added > 0) trackEvent(product.id, 'add_to_cart')
                   setMessage(
                     result.added > 0
                       ? `Added ${result.added} × ${product.name} to your cart.`
@@ -136,10 +144,12 @@ function ProductDetails({ id }) {
         </div>
       </div>
 
+      <Reviews productId={product.id} />
+
       <ProductSection
         key={product.id}
-        title="Related products"
-        subtitle={`More from ${product.category}`}
+        title="Similar products"
+        subtitle="Found by comparing product descriptions (embeddings)"
         fetcher={() => getRelatedProducts(product, 4)}
         viewAllTo={categoryLink}
       />
@@ -151,4 +161,4 @@ export default function ProductDetailPage() {
   const { id } = useParams()
   // key={id}: opening another product starts fresh (quantity back to 1, message cleared)
   return <ProductDetails key={id} id={id} />
-}
+}

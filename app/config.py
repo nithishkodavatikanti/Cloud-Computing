@@ -78,6 +78,26 @@ class Settings:
     redis_socket_timeout_seconds: float = field(default_factory=lambda: _env_float("REDIS_SOCKET_TIMEOUT_SECONDS", 0.5))
     redis_retry_attempts: int = field(default_factory=lambda: _env_int("REDIS_RETRY_ATTEMPTS", 2))
 
+    # Order guard: at most this many order attempts per customer per window (0 = off).
+    order_rate_limit: int = field(default_factory=lambda: _env_int("ORDER_RATE_LIMIT", 20))
+    order_rate_window_seconds: int = field(default_factory=lambda: _env_int("ORDER_RATE_WINDOW_SECONDS", 10))
+
+    # Optional stores. Empty = turned off; the shop uses its fallback.
+    search_url: str = field(default_factory=lambda: _env("SEARCH_URL", ""))  # Elasticsearch / OpenSearch
+    search_index: str = field(default_factory=lambda: _env("SEARCH_INDEX", "products"))
+    mongo_url: str = field(default_factory=lambda: _env("MONGO_URL", ""))  # reviews
+    mongo_db: str = field(default_factory=lambda: _env("MONGO_DB", "shop"))
+    cassandra_hosts: str = field(default_factory=lambda: _env("CASSANDRA_HOSTS", ""))  # events
+    cassandra_keyspace: str = field(default_factory=lambda: _env("CASSANDRA_KEYSPACE", "shop"))
+    vectors_enabled: bool = field(default_factory=lambda: _env_bool("VECTORS_ENABLED", False))  # pgvector
+    store_timeout_seconds: float = field(default_factory=lambda: _env_float("STORE_TIMEOUT_SECONDS", 0.5))
+
+    # AWS serverless side (empty locally): EventBridge bus and the key the
+    # fulfilment workflow uses to update order status.
+    event_bus_name: str = field(default_factory=lambda: _env("EVENT_BUS_NAME", ""))
+    aws_region: str = field(default_factory=lambda: _env("AWS_REGION", ""))
+    service_key: str = field(default_factory=lambda: _env("SERVICE_KEY", ""))
+
     # HTTP / server
     host: str = field(default_factory=lambda: _env("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8000))

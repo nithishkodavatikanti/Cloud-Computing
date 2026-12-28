@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .config import settings
 from .metrics import DB_AVAILABLE
-from .models import Base, Order, OrderItem, Product  # noqa: F401  (re-exported)
+from .models import Base, Order, OrderItem, Product, PurchaseCount  # noqa: F401  (re-exported)
 from .seed_data import SEED_PRODUCTS
 
 logger = logging.getLogger(settings.app_name)
@@ -56,7 +56,7 @@ def init_db() -> None:
 
 
 def _upgrade_products_table() -> None:
-    """Bring a ``products`` table from an older version up to date.
+    """Bring ``products`` and ``orders`` tables from an older version up to date.
 
     ``create_all`` only creates missing tables; it never changes existing ones.
     """
@@ -70,6 +70,12 @@ def _upgrade_products_table() -> None:
             conn.execute(text("ALTER TABLE products ALTER COLUMN price TYPE NUMERIC(10,2)"))
         conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)"))
         conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false"))
+        conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS max_per_customer INTEGER"))
+        conn.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(64)"))
+        conn.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS request_hash VARCHAR(64)"))
+        conn.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_user_idempotency ON orders (user_id, idempotency_key)")
+        )
 
 
 def _init_db_unlocked() -> None:

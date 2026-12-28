@@ -1,0 +1,19 @@
+# CloudShop on Kubernetes: the parts that are the same locally (kind) and on AWS (EKS).
+# Overlays add what differs: overlays/local (Postgres, Redis, monitoring as pods)
+# and overlays/aws (RDS, ElastiCache, ECR images, gp3 volumes).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cloudshop
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: cloudshop
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - config.yaml
+  - api.yaml
+  - indexer.yaml
+  - elasticsearch.yaml
+  - mongo.yaml
+  - cassandra.yaml
+  - network-policies.yaml

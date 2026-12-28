@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Terraform without installing it: runs the official image with the repository
+# mounted and your ~/.aws (read-only). Uses the real `terraform` if installed.
+set -euo pipefail
+self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$self/../.." && pwd)"
+for candidate in $(type -ap terraform); do
+  [ "$(cd "$(dirname "$candidate")" && pwd)" != "$self" ] && exec "$candidate" "$@"
+done
+tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-it)
+exec docker run --rm -i ${tty[@]+"${tty[@]}"} \
+  -v "$repo:$repo" -w "$PWD" -v "$HOME/.aws:/root/.aws:ro" \
+  -v "$HOME/.terraform.d/plugin-cache:/root/.terraform.d/plugin-cache" \
+  -e TF_PLUGIN_CACHE_DIR=/root/.terraform.d/plugin-cache \
+  -e AWS_PROFILE -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+  -e TF_VAR_alert_email -e TF_VAR_sender_email \
+  hashicorp/terraform:1.10 "$@"

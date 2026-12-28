@@ -73,3 +73,7 @@ Thumbs.db
 # Docker
 *.tar
 terraform/modules/auth/.build/
+
+# EKS deploy
+.kube/
+frontend/dist-eks/

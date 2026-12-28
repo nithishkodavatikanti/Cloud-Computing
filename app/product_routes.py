@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from . import cache, database, stock_gate
 from .auth import require_admin
 from .schemas import MAX_INT, Product, ProductInput, Restock
+from .stores import redis_features, reviews, search
 
 router = APIRouter(prefix="/products", tags=["product management"], dependencies=[Depends(require_admin)])
 
@@ -26,6 +27,7 @@ def _save(session, product) -> Product:
     result = Product.model_validate(product)
     cache.invalidate_products(product.id)
     stock_gate.reset(product.id)  # stock may have changed
+    search.upsert(product)
     return result
 
 
@@ -54,6 +56,9 @@ def delete_product(product_id: int = ProductId):
         session.commit()
     cache.invalidate_products(product_id)
     stock_gate.reset(product_id)
+    search.remove(product_id)
+    reviews.delete_for_products(product_id)
+    redis_features.forget_ratings(product_id)
     return Response(status_code=204)
 
 

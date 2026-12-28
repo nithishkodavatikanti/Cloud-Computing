@@ -27,6 +27,7 @@ class Product(BaseModel):
     # The database column is image_url; the frontend calls it "image".
     image: str | None = Field(None, validation_alias=AliasChoices("image_url", "image"))
     featured: bool = False
+    max_per_customer: int | None = None
 
 
 class ProductInput(BaseModel):
@@ -37,6 +38,7 @@ class ProductInput(BaseModel):
     category: _text(100)
     image_url: _text(500, min_length=0) | None = None
     featured: bool = False
+    max_per_customer: int | None = Field(None, ge=1, le=1000)
 
 
 class Restock(BaseModel):
@@ -98,6 +100,7 @@ class HealthStatus(BaseModel):
     status: str
     database: str
     redis: str
+    stores: dict[str, str] = Field(default_factory=dict)
     version: str
     environment: str
 

@@ -35,13 +35,18 @@ function notFound() {
 //   paymentMethod:   'card' | 'paypal' | 'transfer'
 //   totals:          { subtotal, shipping, total } from calculateTotals()
 //   userId:          the logged-in user's id (demo mode only; the real backend reads it from the token)
-export async function createOrder({ items, shippingAddress, paymentMethod, totals, userId }) {
+//   idempotencyKey:  same key for a retry of the same order, so the backend never creates it twice
+export async function createOrder({ items, shippingAddress, paymentMethod, totals, userId, idempotencyKey }) {
   if (!USE_MOCK) {
-    return apiPost('/orders', {
-      items: items.map((item) => ({ productId: item.id, quantity: item.quantity })),
-      shippingAddress,
-      paymentMethod,
-    })
+    return apiPost(
+      '/orders',
+      {
+        items: items.map((item) => ({ productId: item.id, quantity: item.quantity })),
+        shippingAddress,
+        paymentMethod,
+      },
+      idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
+    )
   }
 
   await wait()

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# AWS CLI v2 without installing it: runs the official image with your ~/.aws
+# (read-only) and the current folder. Uses the real `aws` if it is installed.
+# kubectl calls this to get EKS tokens (see scripts/eks-deploy.sh).
+set -euo pipefail
+self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for candidate in $(type -ap aws); do
+  [ "$(cd "$(dirname "$candidate")" && pwd)" != "$self" ] && exec "$candidate" "$@"
+done
+tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-it)
+exec docker run --rm -i ${tty[@]+"${tty[@]}"} \
+  -v "$HOME/.aws:/root/.aws:ro" -v "$PWD:$PWD" -w "$PWD" \
+  -e AWS_PROFILE -e AWS_REGION -e AWS_DEFAULT_REGION \
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+  public.ecr.aws/aws-cli/aws-cli:2.27.0 "$@"

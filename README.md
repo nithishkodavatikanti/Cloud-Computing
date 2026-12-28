@@ -327,7 +327,7 @@ filter request_id = "<id from the X-Request-ID header>"
 | `rds-cpu-high` / `rds-connections-high` / `rds-storage-low` | CPU > 80 %, > 150 connections, free storage below threshold |
 | `redis-cpu-high` / `redis-memory-low` | CPU > 80 %, freeable memory below threshold |
 
-**Locally**, Prometheus scrapes `/metrics` (request counters and latency histograms labelled by route template, in-flight requests, DB/Redis availability, cache hits/misses). Grafana has a pre-provisioned dashboard, and the alert rules in `monitoring/prometheus/alert_rules.yml` cover P95 latency, 5xx rate, DB down, Redis down, in-flight overload and app down.
+**Locally**, Prometheus scrapes `/metrics` (request counters and latency histograms labelled by route template, in-flight requests, DB/Redis availability, cache hits/misses). All uvicorn workers report into one set of numbers (Prometheus multiprocess mode). Grafana has two pre-provisioned dashboards: **Overview** and **Flash Sale (live)** (orders placed, sold-out answers, answers from Redis without the DB, errors, latency; 2 s refresh). The alert rules in `monitoring/prometheus/alert_rules.yml` cover P95 latency, 5xx rate, DB down, Redis down, in-flight overload and app down.
 
 ### SLOs
 
@@ -430,11 +430,15 @@ That is **5.7× the throughput and 5× lower p95 latency**, and correctness held
 
 **What this means on AWS.** The app is stateless, so throughput scales with instances; Redis (one counter per product) and Postgres (only `stock` writes) are no longer the bottleneck. The AWS run measures throughput per `t3.small` and multiplies it by the instance count. To answer 50,000 buyers within a few seconds, the ASG is scaled out *before* a planned drop (a scheduled action), because target tracking needs minutes to react to a spike measured in seconds.
 
+On AWS every request carries a real **Cognito access token**, which the API verifies (signature, issuer, expiry, app client, group). `scripts/test-users.sh dev` creates a test customer and a test admin through the Cognito admin API, gives them a fresh random password on every run (nothing is stored) and prints their tokens. `flash-sale.sh dev` calls it automatically.
+
 ```bash
 scripts/flash-sale.sh                       # local: 50,000 buyers for 100 items
 BUYERS=10000 STOCK=50 scripts/flash-sale.sh # smaller run
-CUSTOMER_TOKEN=… ADMIN_TOKEN=… scripts/flash-sale.sh dev   # AWS dev, through CloudFront
+scripts/flash-sale.sh dev                   # AWS dev, through CloudFront, with real Cognito tokens
 ```
+
+The step-by-step live demo (what to run, what to show, what to say, what to do if something fails) is in [`docs/DEMO.md`](docs/DEMO.md).
 
 ### Test setup
 
@@ -584,11 +588,11 @@ terraform -chdir=terraform/bootstrap destroy   # only at the very end: the remot
 ├── app/                     FastAPI backend (auth, routes, cache, metrics, logging) + Dockerfile + tests/
 ├── frontend/                React storefront + admin portal (Vite, Tailwind), docs/API-CONTRACT.md
 ├── terraform/               bootstrap/, modules/ (10), environments/dev|prod
-├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, seed-products.sh, load-test.sh, flash-sale.sh, incident and ops helpers
+├── scripts/                 aws-deploy.sh, aws-destroy.sh, make-admin.sh, seed-products.sh, load-test.sh, flash-sale.sh, test-users.sh, incident and ops helpers
 ├── load-testing/            locustfile.py (shopping mix), flash-sale.js (k6, 50k buyers), results/
 ├── monitoring/              Prometheus config + alert rules, Grafana provisioning, CloudWatch agent config
 ├── pricing/                 cost_model.py (generates the Pricing tables)
-├── docs/                    RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
+├── docs/                    DEMO (live demo runbook), RUNBOOK, INCIDENT_RESPONSE, DISASTER_RECOVERY, TROUBLESHOOTING, SLO_SLI_ERROR_BUDGET, screenshots/
 ├── incidents/               incident drill catalogue
 ├── nginx/                   local reverse proxy
 ├── .github/workflows/       CI: lint + tests, Terraform validate + scan, Docker build + scan, secret + dependency scan

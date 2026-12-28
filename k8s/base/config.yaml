@@ -1,0 +1,16 @@
+# Settings without secrets. DATABASE_URL and REDIS_URL come from the app-secrets Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  WORKERS: "2" # per pod; Kubernetes scales pods instead of workers
+  LOG_LEVEL: INFO
+  CACHE_ENABLED: "true"
+  CACHE_TTL_SECONDS: "30"
+  SEARCH_URL: http://elasticsearch:9200
+  MONGO_URL: mongodb://mongo-0.mongo:27017
+  CASSANDRA_HOSTS: cassandra-0.cassandra
+  VECTORS_ENABLED: "true"
+  STORE_TIMEOUT_SECONDS: "0.5"
+  ORDER_RATE_LIMIT: "20"

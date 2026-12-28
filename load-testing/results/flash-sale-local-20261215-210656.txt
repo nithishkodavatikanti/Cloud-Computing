@@ -1,0 +1,51 @@
+time="2026-12-15T20:06:56Z" level=info msg="5000 buyers, 2000 at once, for 100 x \"Field Automatic Watch\" (id 71)" source=console
+time="2026-12-15T20:07:03Z" level=info msg="final stock: 0 (must be 0)" source=console
+
+
+  █ THRESHOLDS 
+
+    http_req_duration{name:order}
+    ✓ 'p(95)<20000' p(95)=3.22s
+
+    http_req_failed
+    ✓ 'rate==0' rate=0.00%
+
+    orders_bought
+    ✓ 'count==100' count=100
+
+    orders_unexpected
+    ✓ 'count==0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1       0.149961/s
+    checks_succeeded...: 100.00% 1 out of 1
+    checks_failed......: 0.00%   0 out of 1
+
+    ✓ nothing oversold, stock is 0
+
+    CUSTOM
+    orders_bought..................: 100    14.996119/s
+    orders_sold_out................: 4900   734.809817/s
+    orders_unexpected..............: 0      0/s
+
+    HTTP
+    http_req_duration..............: avg=2.12s med=2.25s p(95)=3.22s p(99)=3.45s max=3.63s
+      { expected_response:true }...: avg=2.12s med=2.25s p(95)=3.22s p(99)=3.45s max=3.63s
+      { name:order }...............: avg=2.12s med=2.25s p(95)=3.22s p(99)=3.45s max=3.63s
+    http_req_failed................: 0.00%  0 out of 5003
+    http_reqs......................: 5003   750.255819/s
+
+    EXECUTION
+    iteration_duration.............: avg=2.15s med=2.27s p(95)=3.22s p(99)=3.5s  max=3.68s
+    iterations.....................: 5000   749.805936/s
+    vus............................: 636    min=636       max=2000
+    vus_max........................: 2000   min=2000      max=2000
+
+    NETWORK
+    data_received..................: 1.3 MB 201 kB/s
+    data_sent......................: 2.0 MB 294 kB/s
+
+
+

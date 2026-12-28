@@ -10,6 +10,7 @@ rule_files:
 
 scrape_configs:
   - job_name: fastapi
+    scrape_interval: 2s # a flash sale lasts seconds; 15 s would miss it
     metrics_path: /metrics
     static_configs:
       - targets: ["app:8000"]
